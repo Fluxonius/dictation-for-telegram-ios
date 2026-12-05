@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#131416"><title>Draft dictation</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<header><span>Draft</span><div class="history glass"><button id="undo" aria-label="Undo" title="Undo"><i class="icon undo"></i></button><button id="redo" aria-label="Redo" title="Redo"><i class="icon redo"></i></button></div></header>
+<div id="scroll"><article contenteditable="true" role="textbox" aria-multiline="true" aria-label="Post text" spellcheck="false"><h1>A walk to the lighthouse</h1><p>Meet me at the old bridge at ten on Saturday.</p><p><br></p><p>We can stop for tea on the way back.</p></article></div>
+<footer><div id="notice" role="status" hidden></div>
+<div class="toolbar" id="idle"><div class="format glass" aria-label="Editor tools"><span class="icon ai"></span><span class="icon add"></span><span class="icon list"></span><span class="icon table"></span></div><button id="mic" aria-label="Start dictation" title="Start dictation" class="round glass"><i class="icon mic"></i></button><button id="send" class="round blue" aria-label="Preview post" title="Preview post"><i class="icon send"></i></button></div>
+<div id="record" class="toolbar recording glass" hidden><div class="bars" aria-hidden="true"><b></b><b></b><b></b></div><button id="stop" class="round" aria-label="Stop dictation" title="Stop dictation"><i></i></button></div>
+</footer></main>
+<div class="try"><button id="example">Try a voice sample</button></div>
+<dialog id="preview"><h2>Preview</h2><div id="previewText"></div><button id="back">Back to the editor</button></dialog>
+<script type="module" src="editor.js"></script></body></html>

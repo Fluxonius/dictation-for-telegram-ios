@@ -1,0 +1,1790 @@
+diff --git a/submodules/TelegramUI/Components/Chat/ChatInputDictation/BUILD b/submodules/TelegramUI/Components/Chat/ChatInputDictation/BUILD
+index a562b7a1f298c0af3c0020a01e3d3d0ac186b295..4382123f10c53ebcbf7f74d5bde6877bbfa63b5a 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatInputDictation/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatInputDictation/BUILD
+@@ -56,6 +56,8 @@ swift_library(
+     ],
+     deps = [
+         "//submodules/Display",
++        "//submodules/DeviceAccess",
++        "//submodules/TelegramUI/Components/ChatTextInputMediaRecordingButton",
+         "//submodules/ComponentFlow",
+         "//submodules/Components/MultilineTextComponent",
+         "//submodules/SSignalKit/SwiftSignalKit",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatCaretDictationControl.swift b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatCaretDictationControl.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..3145b7392c7095272753630f351525be8a05d189
+--- /dev/null
++++ b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatCaretDictationControl.swift
+@@ -0,0 +1,128 @@
++import UIKit
++import Display
++import TelegramPresentationData
++import ChatTextInputMediaRecordingButton
++
++/// Recording-button material and the composer's speech-to-symbol transition, shared by both editors.
++public final class ChatCaretDictationControl: UIControl {
++    private let rim = ChatRecordingBlobView(frame: .zero)
++    private let face = UIView()
++    private let glyph: ChatInputDictationSendWaveView
++    private let progress = UILabel()
++    private let compact: Bool
++    private var stopping = false
++    private var accent: UIColor?
++    public var stop: (() -> Void)?
++
++    public convenience override init(frame: CGRect) {
++        self.init(compact: false)
++        self.frame = frame
++    }
++
++    public init(compact: Bool) {
++        self.compact = compact
++        self.glyph = ChatInputDictationSendWaveView(scale: compact ? 0.73 : 1)
++        super.init(frame: .zero)
++        for view in [self.rim, self.face, self.glyph, self.progress] {
++            view.isUserInteractionEnabled = false
++            self.addSubview(view)
++        }
++        self.glyph.tintColor = .white
++        self.progress.textAlignment = .center
++        self.progress.font = Font.medium(11.0)
++        self.progress.textColor = .white
++        self.isAccessibilityElement = true
++        self.accessibilityTraits = .button
++        self.addTarget(self, action: #selector(self.pressed), for: .touchUpInside)
++        NotificationCenter.default.addObserver(self, selector: #selector(self.updateMotion), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    public override func didMoveToWindow() {
++        super.didMoveToWindow()
++        self.updateMotion()
++        if self.window != nil && !UIAccessibility.isReduceMotionEnabled {
++            self.layer.animateScale(from: 0.78, to: 1.0, duration: 0.2)
++        }
++    }
++
++    @objc private func updateMotion() {
++        let reduced = UIAccessibility.isReduceMotionEnabled
++        let moving = self.window != nil && !reduced && !self.stopping
++        self.rim.isFlat = reduced
++        self.glyph.setListening(moving)
++        if moving {
++            self.rim.startAnimating()
++            self.setLevel(0)
++        } else {
++            self.rim.stopAnimating()
++            if reduced { self.glyph.startOnGlyph() }
++        }
++    }
++
++    /// The underlying button is live as soon as the session finishes. Only the outgoing
++    /// artwork lingers through the handoff, so a quick second tap can start a new session.
++    public func finish(over microphone: UIView?) {
++        self.stopping = true
++        self.isUserInteractionEnabled = false
++        self.accessibilityElementsHidden = true
++        self.updateMotion()
++        guard let microphone, let window = self.window, microphone.window === window,
++              !microphone.isHidden, !UIAccessibility.isReduceMotionEnabled else {
++            self.removeFromSuperview()
++            return
++        }
++        microphone.layer.animateAlpha(from: 0, to: 1, duration: 0.20)
++        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
++            self.rim.transform = CGAffineTransform(scaleX: 0.55, y: 0.55)
++            self.face.transform = CGAffineTransform(scaleX: 0.60, y: 0.60)
++            self.glyph.transform = CGAffineTransform(scaleX: 0.76, y: 0.76)
++            self.alpha = 0
++        } completion: { _ in
++            self.removeFromSuperview()
++        }
++    }
++
++    @objc private func pressed() {
++        guard !self.stopping else { return }
++        self.stopping = true
++        self.updateMotion()
++        self.stop?()
++    }
++
++    public func setLevel(_ level: CGFloat) {
++        guard !self.stopping, !UIAccessibility.isReduceMotionEnabled else { return }
++        // Leave room for both native contours outside the opaque button, even in a pause.
++        let normalized = max(0, min(1, level))
++        self.rim.updateLevel((0.23 + 0.42 * normalized) * 4)
++        self.glyph.setLevel(level)
++    }
++
++    public func update(theme: PresentationTheme, accent: UIColor, label: String) {
++        let center = CGPoint(x: self.bounds.midX, y: self.bounds.midY)
++        let side = self.compact ? min(26, self.bounds.width) : min(self.bounds.width, self.bounds.height)
++        let rimSide = side * (self.compact ? 1.65 : 1.55)
++        self.rim.bounds = CGRect(x: 0, y: 0, width: rimSide, height: rimSide)
++        self.rim.center = center
++        self.rim.isDarkAppearance = theme.overallDarkAppearance
++        self.face.bounds = CGRect(x: 0, y: 0, width: side, height: side)
++        self.face.center = center
++        self.face.layer.cornerRadius = side / 2
++        if self.accent != accent {
++            self.accent = accent
++            self.rim.setColor(accent)
++            self.face.backgroundColor = accent
++        }
++        self.glyph.frame = self.bounds
++        self.glyph.update(size: self.bounds.size, color: .white, icon: ChatInputDictationStopButton.iconImage, iconCenter: center)
++        self.progress.frame = self.bounds
++        self.accessibilityLabel = label
++    }
++
++    public func displayDownload(_ value: Double?) {
++        self.progress.text = value.map { "\(Int(($0 * 100).rounded()))%" }
++        self.glyph.isHidden = value != nil
++        self.accessibilityValue = self.progress.text
++    }
++}
+diff --git a/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputCaretDictation.swift b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputCaretDictation.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..070a552ce08bbccf609b2402c0967704b15ae11a
+--- /dev/null
++++ b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputCaretDictation.swift
+@@ -0,0 +1,345 @@
++import UIKit
++import AccountContext
++import DeviceAccess
++import SwiftSignalKit
++import TelegramPresentationData
++import Display
++
++/// One take, bound to the UITextInput that owns the insertion point.
++/// Keep recognition alive independently of keyboard focus. Only revise text still owned by this take.
++public final class ChatInputCaretDictation {
++    public typealias Input = UIView & UITextInput
++
++    public static func focusedInput(in view: UIView) -> Input? {
++        for child in view.subviews {
++            if let input = focusedInput(in: child) { return input }
++        }
++        guard view.isFirstResponder else { return nil }
++        return view as? Input
++    }
++
++    private weak var input: Input?
++    private var anchor: Int
++    private var transferPrefix: String?
++    private var pendingTranscript: ChatInputDictationSession.Transcript?
++    private var finishedDuringTransfer = false
++    private var expectedSelection: NSRange
++    private var written = ""
++    private var displayedTranscript = ""
++    private var leadingSpaceLength = 0
++    private var before: String
++    private var after: String
++    private var lastApplied: ChatInputDictationSession.Transcript?
++    private var committed: ChatInputDictationSession.Transcript?
++    private var pendingFlush = false
++    private var lastVolatileLength = 0
++    private(set) var isWriting = false
++    private(set) var isStopping = false
++    private var ended = false
++    private let request = MetaDisposable()
++    private let interruption = MetaDisposable()
++    private var recorder: ManagedAudioRecorder?
++    private var session: ChatInputDictationSession?
++    private var backgroundObserver: NSObjectProtocol?
++
++    public var textChanged: ((_ text: String, _ volatileLength: Int, _ location: Int) -> Void)?
++    public var level: ((Float) -> Void)?
++    public private(set) var downloadProgress: Double?
++    public var downloadChanged: ((Double?) -> Void)?
++    public var completed: ((ChatInputDictationSession.Failure?) -> Void)?
++
++    public init?(input: Input) {
++        guard input.markedTextRange == nil, var selection = input.selectedTextRange else { return nil }
++        let beginning = input.beginningOfDocument
++        // A newly focused article may report its structural opening token as the caret,
++        // one position before its first editable paragraph. Anchor to editable text.
++        if input.compare(selection.start, to: beginning) == .orderedAscending {
++            let end = input.compare(selection.end, to: beginning) == .orderedAscending ? beginning : selection.end
++            guard let editable = input.textRange(from: beginning, to: end) else { return nil }
++            input.selectedTextRange = editable
++            guard let adjusted = input.selectedTextRange else { return nil }
++            selection = adjusted
++        }
++        self.input = input
++        let start = input.offset(from: beginning, to: selection.start)
++        let end = input.offset(from: beginning, to: selection.end)
++        guard start >= 0, end >= start else { return nil }
++        self.anchor = end
++        self.expectedSelection = NSRange(location: start, length: end - start)
++        let caret = selection.end
++        func neighbor(_ distance: Int) -> String {
++            guard let other = input.position(from: caret, offset: distance),
++                  let range = input.textRange(from: distance < 0 ? other : caret, to: distance < 0 ? caret : other) else { return "" }
++            return input.text(in: range) ?? ""
++        }
++        self.before = neighbor(-1)
++        self.after = neighbor(1)
++        self.backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
++            self?.cancel()
++        }
++    }
++
++    deinit {
++        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
++        self.request.dispose()
++        self.interruption.dispose()
++    }
++
++    public func start(context: AccountContext, languages: ChatInputDictationLanguages, present: @escaping (ViewController, Any?) -> Void) {
++        DeviceAccess.authorizeAccess(to: .microphone(.audio), presentationData: context.sharedContext.currentPresentationData.with { $0 },
++            present: present, openSettings: context.sharedContext.applicationBindings.openSettings, { [weak self] granted in
++            guard let self, !self.ended else { return }
++            guard granted, self.input != nil || self.transferPrefix != nil else { self.cancel(); return }
++            let signal = context.sharedContext.mediaManager.audioRecorder(resumeData: nil, beginWithTone: false,
++                pauseMusicOnRecording: context.sharedContext.currentMediaInputSettings.with { $0.pauseMusicOnRecording },
++                applicationBindings: context.sharedContext.applicationBindings, beganWithTone: { _ in })
++            self.request.set((signal |> take(1) |> deliverOnMainQueue).startStrict(next: { [weak self] recorder in
++                guard let self, !self.ended else { return }
++                guard let recorder else { self.end(.unavailable); return }
++                let tap = ChatInputDictationRecordingTap(recorder: recorder)
++                let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(tap),
++                    languages: ChatInputDictationDebugOverrides.languages(languages))
++                self.recorder = recorder
++                self.session = session
++                session.levelUpdated = { [weak self] in self?.level?($0) }
++                session.transcriptUpdated = { [weak self] result, _ in self?.receive(result) }
++                session.finished = { [weak self] result in
++                    guard let self else { return }
++                    self.receive(result)
++                    if self.transferPrefix != nil || self.pendingTranscript != nil {
++                        self.finishedDuringTransfer = true
++                        self.stopRecorder()
++                    } else {
++                        self.end(nil)
++                    }
++                }
++                session.failed = { [weak self] failure in self?.end(failure) }
++                session.downloadProgressUpdated = { [weak self] progress in
++                    self?.downloadProgress = progress
++                    self?.downloadChanged?(progress)
++                }
++                recorder.start()
++                self.interruption.set((recorder.recordingState |> deliverOnMainQueue).startStrict(next: { [weak self] state in
++                    if case .stopped = state { self?.stop() }
++                }))
++                session.start()
++            }))
++        })
++    }
++
++    private var ownsInsertion: Bool {
++        guard let input, input.markedTextRange == nil, let selection = input.selectedTextRange else { return false }
++        let start = input.offset(from: input.beginningOfDocument, to: selection.start)
++        let length = input.offset(from: selection.start, to: selection.end)
++        guard NSRange(location: start, length: length) == self.expectedSelection else { return false }
++        guard !self.written.isEmpty else { return true }
++        guard let range = self.range(length: self.written.utf16.count, in: input) else { return false }
++        return input.text(in: range) == self.written
++    }
++
++    /// The user's insertion (including keyboard composition) always wins. The next recognition
++    /// update appends only speech after the committed boundary at the new caret.
++    private func reanchor(in input: Input) -> Bool {
++        guard input.markedTextRange == nil, let selection = input.selectedTextRange else { return false }
++        let beginning = input.beginningOfDocument
++        let caret = input.compare(selection.end, to: beginning) == .orderedAscending ? beginning : selection.end
++        self.anchor = input.offset(from: beginning, to: caret)
++        self.expectedSelection = NSRange(location: input.offset(from: beginning, to: selection.start),
++                                        length: input.offset(from: selection.start, to: selection.end))
++        func neighbor(_ distance: Int) -> String {
++            guard let other = input.position(from: caret, offset: distance),
++                  let range = input.textRange(from: distance < 0 ? other : caret, to: distance < 0 ? caret : other) else { return "" }
++            return input.text(in: range) ?? ""
++        }
++        self.before = neighbor(-1)
++        self.after = neighbor(1)
++        self.committed = self.lastApplied
++        self.written = ""
++        self.displayedTranscript = ""
++        self.lastVolatileLength = 0
++        self.leadingSpaceLength = 0
++        self.textChanged?("", 0, self.anchor)
++        return true
++    }
++
++    private func newSpeech(in result: ChatInputDictationSession.Transcript) -> String {
++        guard let committed, !committed.text.isEmpty else { return result.text }
++        let text = result.text
++        if text.hasPrefix(committed.text) {
++            return String(text.dropFirst(committed.text.count)).trimmingCharacters(in: .whitespacesAndNewlines)
++        }
++        if let end = committed.segments.last?.end, !result.segments.isEmpty {
++            guard let next = result.segments.first(where: { ($0.start + $0.end) * 0.5 > end }),
++                  let range = Range(next.range, in: text) else { return "" }
++            return String(text[range.lowerBound...])
++        }
++        // Some recognizers omit timestamps. Keep already displayed words fixed if the recognizer
++        // changes their capitalization, punctuation or spelling after a manual edit.
++        let count = committed.text.split(whereSeparator: { $0.isWhitespace }).count
++        let rest = text.split(whereSeparator: { $0.isWhitespace }).dropFirst(count)
++        return rest.first.map { String(text[$0.startIndex...]) } ?? ""
++    }
++
++    public func checkInsertion() {
++        guard !self.isWriting, !self.ended, self.transferPrefix == nil, self.pendingTranscript != nil,
++              !self.pendingFlush else { return }
++        self.pendingFlush = true
++        DispatchQueue.main.async { [weak self] in
++            guard let self else { return }
++            self.pendingFlush = false
++            if let pending = self.pendingTranscript {
++                self.receive(pending)
++                if self.finishedDuringTransfer && self.pendingTranscript == nil { self.end(nil) }
++            }
++        }
++    }
++
++    private func range(length: Int, in input: Input) -> UITextRange? {
++        guard let start = input.position(from: input.beginningOfDocument, offset: self.anchor),
++              let end = input.position(from: start, offset: length) else { return nil }
++        return input.textRange(from: start, to: end)
++    }
++
++    /// Commit the visible take into the document snapshot, while the recognizer keeps listening.
++    public func detachForEditor() -> Bool {
++        guard !self.ended, !self.isStopping, let input, self.ownsInsertion || self.reanchor(in: input),
++              let start = self.range(length: 0, in: input)?.start,
++              let prefix = input.textRange(from: input.beginningOfDocument, to: start) else { return false }
++        self.transferPrefix = input.text(in: prefix) ?? ""
++        self.input = nil
++        self.level = nil
++        self.textChanged = nil
++        self.downloadChanged = nil
++        self.completed = nil
++        return true
++    }
++
++    /// The rich document includes structural positions between paragraphs. Match the visible
++    /// prefix as well as the inserted words before allowing the recognizer to revise the take.
++    public func resume(in input: Input, restoreVisibleText: (String, Int) -> Void) -> Bool {
++        guard !self.ended, let prefix = self.transferPrefix else { return false }
++        let beginning = input.beginningOfDocument
++        let limit = input.offset(from: beginning, to: input.endOfDocument)
++        var low = 0
++        var high = limit
++        while low < high {
++            let mid = low + (high - low) / 2
++            guard let pos = input.position(from: beginning, offset: mid),
++                  let range = input.textRange(from: beginning, to: pos) else { return false }
++            if (input.text(in: range) ?? "").utf16.count < prefix.utf16.count { low = mid + 1 } else { high = mid }
++        }
++        guard low <= limit else { return false }
++        for offset in low...limit {
++            self.anchor = offset
++            guard let range = self.range(length: self.written.utf16.count, in: input),
++                  let leading = input.textRange(from: beginning, to: range.start),
++                  input.text(in: leading) ?? "" == prefix else { break }
++            guard input.text(in: range) ?? "" == self.written else { continue }
++            guard let caret = input.textRange(from: range.end, to: range.end) else { return false }
++            // Some document positions snap across structural tokens to the first editable
++            // character of a paragraph. Keep the resolved position, not the probe offset.
++            self.anchor = input.offset(from: beginning, to: range.start)
++            self.input = input
++            input.selectedTextRange = caret
++            self.expectedSelection = NSRange(location: input.offset(from: beginning, to: caret.end), length: 0)
++            self.transferPrefix = nil
++            restoreVisibleText(self.displayedTranscript, self.anchor + self.leadingSpaceLength)
++            if let pending = self.pendingTranscript {
++                self.pendingTranscript = nil
++                self.receive(pending)
++            }
++            if self.finishedDuringTransfer && self.pendingTranscript == nil { self.end(nil) }
++            return true
++        }
++        return false
++    }
++
++    private func receive(_ result: ChatInputDictationSession.Transcript) {
++        guard !self.ended else { return }
++        if self.transferPrefix != nil {
++            self.pendingTranscript = result
++            return
++        }
++        guard let input, input.window != nil, input.markedTextRange == nil, input.selectedTextRange != nil else {
++            self.pendingTranscript = result
++            return
++        }
++        self.pendingTranscript = nil
++        self.isWriting = true
++        defer { self.isWriting = false }
++        if !self.ownsInsertion && !self.reanchor(in: input) {
++            self.pendingTranscript = result
++            return
++        }
++        let transcript = self.newSpeech(in: result)
++        self.lastApplied = result
++        let prefix = !transcript.isEmpty && self.before.last.map { !$0.isWhitespace } == true && transcript.first?.isPunctuation == false ? " " : ""
++        let suffix = !transcript.isEmpty && self.after.first.map { $0.isLetter || $0.isNumber } == true ? " " : ""
++        let value = prefix + transcript + suffix
++        let tail = result.volatile.components(separatedBy: .whitespacesAndNewlines).last ?? ""
++        let volatileLength = min(transcript.utf16.count, tail.utf16.count)
++        guard value != self.written || volatileLength != self.lastVolatileLength else { return }
++        if value != self.written {
++            // Leave stable text, formatting and emoji in place. Ordinary text edits remain usable
++            // by the keyboard and by the sticker panel between successive speech hypotheses.
++            var prefixEnd = value.startIndex
++            for (old, new) in zip(self.written, value) {
++                guard old.utf16.elementsEqual(new.utf16) else { break }
++                prefixEnd = value.index(after: prefixEnd)
++            }
++            let offset = value[..<prefixEnd].utf16.count
++            let beginning = input.beginningOfDocument
++            guard let oldRange = self.range(length: self.written.utf16.count, in: input),
++                  let changed = input.position(from: oldRange.start, offset: offset),
++                  let range = input.textRange(from: changed, to: oldRange.end) else { return }
++            self.anchor = input.offset(from: beginning, to: oldRange.start)
++            let replacement = String(value[prefixEnd...])
++            input.replace(range, withText: replacement)
++            if let caret = input.position(from: input.beginningOfDocument, offset: self.anchor + value.utf16.count),
++               let finalSelection = input.textRange(from: caret, to: caret) {
++                input.selectedTextRange = finalSelection
++            }
++            if let selection = input.selectedTextRange {
++                self.expectedSelection = NSRange(location: input.offset(from: input.beginningOfDocument, to: selection.start),
++                                                length: input.offset(from: selection.start, to: selection.end))
++            }
++        }
++        self.written = value
++        self.displayedTranscript = transcript
++        self.leadingSpaceLength = prefix.utf16.count
++        self.lastVolatileLength = volatileLength
++        self.textChanged?(transcript, volatileLength, self.anchor + self.leadingSpaceLength)
++    }
++
++    public func stop() {
++        guard !self.ended, !self.isStopping else { return }
++        self.isStopping = true
++        guard let session, self.downloadProgress == nil else {
++            // Nothing is transcribing during a visible model download. Keep the current draft.
++            self.cancel()
++            return
++        }
++        self.stopRecorder()
++        session.stop()
++    }
++
++    public func cancel() {
++        guard !self.ended else { return }
++        self.session?.cancel()
++        self.end(nil)
++    }
++
++    private func stopRecorder() {
++        self.recorder?.stop()
++        self.recorder = nil
++    }
++
++    private func end(_ failure: ChatInputDictationSession.Failure?) {
++        guard !self.ended else { return }
++        self.ended = true
++        self.request.dispose()
++        self.interruption.dispose()
++        self.stopRecorder()
++        self.completed?(failure)
++    }
++}
+diff --git a/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationStopButton.swift b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationStopButton.swift
+index 33334e7501aa50b3eb2d06a22e3378ade1c061eb..ad7e66813fd469ddf466da577d28fe67af3fc761 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationStopButton.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationStopButton.swift
+@@ -16,7 +16,7 @@ public final class ChatInputDictationStopButton: HighlightTrackingButton {
+     public static let glyphSide: CGFloat = 14.0
+     public static let glyphCornerRadius: CGFloat = 3.5
+ 
+-    private static let iconImage: UIImage? = generateImage(CGSize(width: ChatInputDictationStopButton.glyphSide, height: ChatInputDictationStopButton.glyphSide), rotatedContext: { size, context in
++    static let iconImage: UIImage? = generateImage(CGSize(width: ChatInputDictationStopButton.glyphSide, height: ChatInputDictationStopButton.glyphSide), rotatedContext: { size, context in
+         context.clear(CGRect(origin: CGPoint(), size: size))
+         context.setFillColor(UIColor.white.cgColor)
+         context.addPath(UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: size), cornerRadius: ChatInputDictationStopButton.glyphCornerRadius).cgPath)
+diff --git a/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationTextEffect.swift b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationTextEffect.swift
+index 738ede261ca33615b69b549c08cdf76fba83bd78..11272a18395eec1a613f0dbeac6959709c6e5de2 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationTextEffect.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/ChatInputDictationTextEffect.swift
+@@ -65,6 +65,17 @@ public final class ChatInputDictationTextEffect {
+         }
+     }
+ 
++    /// A canvas-backed composer supplies its paragraph and the word's on-screen geometry.
++    /// Both composers then use the same glyph renderer, timing, blur and handover.
++    public var canvasWordLayout: ((NSRange) -> (host: UIView, paragraph: NSAttributedString, range: NSRange, width: CGFloat, bounds: CGRect)?)?
++    private lazy var glyphLayout: UITextView = {
++        let view = UITextView()
++        view.textContainerInset = .zero
++        view.textContainer.lineFragmentPadding = 0
++        view.textContainer.widthTracksTextView = false
++        return view
++    }()
++
+     /// The field's glass, whose bounds the light crosses (as the glow draws it).
+     public weak var fieldView: UIView?
+ 
+@@ -588,7 +599,7 @@ public final class ChatInputDictationTextEffect {
+         self.pendingWords = []
+     }
+ 
+-    private func ensureOverlayContainer(in textView: UITextView) -> CALayer {
++    private func ensureOverlayContainer(in textView: UIView) -> CALayer {
+         if let overlayContainer = self.overlayContainer, overlayContainer.superlayer === textView.layer {
+             return overlayContainer
+         }
+@@ -607,11 +618,10 @@ public final class ChatInputDictationTextEffect {
+         guard !self.pendingWords.isEmpty else {
+             return
+         }
+-        guard let textView = self.textView, textView.window != nil else {
++        guard self.textView?.window != nil || self.canvasWordLayout != nil else {
+             self.pendingWords = []
+             return
+         }
+-        let storage = textView.textStorage
+         var processed = 0
+         while processed < self.pendingWords.count {
+             let word = self.pendingWords[processed]
+@@ -624,10 +634,39 @@ public final class ChatInputDictationTextEffect {
+             }
+             let fieldRange = NSRange(location: self.location + word.range.location, length: word.range.length)
+             var rendered: (frame: CGRect, images: [CGImage], settled: CGImage?)?
+-            if NSMaxRange(fieldRange) <= storage.length && (storage.string as NSString).substring(with: fieldRange) == self.text.substring(with: word.range) {
+-                rendered = self.renderWord(textView: textView, range: fieldRange)
++            var host: UIView?
++            let expected = self.text.substring(with: word.range)
++            if let textView = self.textView {
++                let storage = textView.textStorage
++                if NSMaxRange(fieldRange) <= storage.length && (storage.string as NSString).substring(with: fieldRange) == expected {
++                    host = textView
++                    rendered = self.renderWord(textView: textView, range: fieldRange)
++                }
++            } else if let source = self.canvasWordLayout?(fieldRange), source.host.window != nil,
++                      NSMaxRange(source.range) <= source.paragraph.length,
++                      (source.paragraph.string as NSString).substring(with: source.range) == expected {
++                // A short word needs only its own glyphs. For a wrapped word keep the paragraph's
++                // real width, line breaks and alignment. The canvas remains the authority on position.
++                let layout = self.glyphLayout
++                var range = source.range
++                if let font = source.paragraph.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont,
++                   source.bounds.height < font.lineHeight * 1.65 {
++                    layout.textContainer.size = CGSize(width: 4096, height: CGFloat.greatestFiniteMagnitude)
++                    layout.attributedText = source.paragraph.attributedSubstring(from: range)
++                    range.location = 0
++                } else {
++                    layout.textContainer.size = CGSize(width: source.width, height: CGFloat.greatestFiniteMagnitude)
++                    layout.attributedText = source.paragraph
++                }
++                if var ink = self.renderWord(textView: layout, range: range) {
++                    let glyphs = layout.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
++                    let bounds = layout.layoutManager.boundingRect(forGlyphRange: glyphs, in: layout.textContainer)
++                    ink.frame = ink.frame.offsetBy(dx: source.bounds.minX - bounds.minX, dy: source.bounds.midY - bounds.midY)
++                    host = source.host
++                    rendered = ink
++                }
+             }
+-            guard let rendered else {
++            guard let rendered, let host else {
+                 if now - word.due < 1.0 {
+                     // Not in the field yet: it and the words after it wait for it.
+                     self.delayPendingWords(from: processed, by: now + 1.0 / 60.0 - word.birth)
+@@ -637,7 +676,7 @@ public final class ChatInputDictationTextEffect {
+                 processed += 1
+                 continue
+             }
+-            let container = self.ensureOverlayContainer(in: textView)
++            let container = self.ensureOverlayContainer(in: host)
+             let layer = SimpleLayer()
+             layer.contentsScale = UIScreenScale
+             layer.frame = rendered.frame
+@@ -650,6 +689,7 @@ public final class ChatInputDictationTextEffect {
+             self.overlays.append(WordOverlay(range: word.range, birth: word.birth, layer: layer, origin: rendered.frame.origin))
+             self.wordAppeared?()
+             processed += 1
++            if self.canvasWordLayout != nil { break }
+         }
+         self.pendingWords.removeFirst(processed)
+     }
+@@ -666,7 +706,7 @@ public final class ChatInputDictationTextEffect {
+         cool.fromValue = 0.0 as NSNumber
+         cool.toValue = 1.0 as NSNumber
+         cool.duration = self.coolDuration
+-        cool.beginTime = settled.convertTime(max(birth, now) + self.focusDuration - self.coolDuration, from: nil)
++        cool.beginTime = settled.convertTime(max(birth, now) + self.focusDuration - (self.canvasWordLayout == nil ? self.coolDuration : 0), from: nil)
+         cool.fillMode = .both
+         cool.isRemovedOnCompletion = false
+         settled.add(cool, forKey: "cool")
+@@ -705,7 +745,7 @@ public final class ChatInputDictationTextEffect {
+ 
+         let opacity = CAKeyframeAnimation(keyPath: "opacity")
+         // A word that stays over the text does not hand over to its glyphs.
+-        opacity.values = (self.isQuick ? [0.0, 1.0, 1.0, 1.0] : [0.0, 1.0, 1.0, 0.0]) as [NSNumber]
++        opacity.values = ((self.isQuick || self.canvasWordLayout != nil) ? [0.0, 1.0, 1.0, 1.0] : [0.0, 1.0, 1.0, 0.0]) as [NSNumber]
+         opacity.keyTimes = [0.0, 0.1 / duration, self.focusDuration / duration, 1.0] as [NSNumber]
+         opacity.duration = duration
+         opacity.beginTime = beginTime
+@@ -830,7 +870,7 @@ public final class ChatInputDictationTextEffect {
+         guard images.count == frames.count else {
+             return nil
+         }
+-        return (frame, images, self.isQuick ? draw(resolved: 1.0, strayIndex: 0, color: self.baseColor) : nil)
++        return (frame, images, (self.isQuick || self.canvasWordLayout != nil) ? draw(resolved: 1.0, strayIndex: 0, color: self.baseColor) : nil)
+     }
+ 
+     /// A glyph to flicker in place of `character` before it resolves: a letter of the same script or a symbol of
+@@ -853,7 +893,7 @@ public final class ChatInputDictationTextEffect {
+ 
+     /// Moves the words still drawn over the text to where the field now lays them out, and drops finished ones.
+     private func updateOverlays(now: Double) {
+-        let lifetime = self.focusDuration + ChatInputDictationTextEffect.handOverDuration + 0.05
++        let lifetime = self.focusDuration + (self.canvasWordLayout == nil ? ChatInputDictationTextEffect.handOverDuration : self.coolDuration) + 0.05
+         self.overlays.removeAll(where: { overlay in
+             if now - overlay.birth > lifetime {
+                 overlay.layer.removeFromSuperlayer()
+@@ -927,6 +967,28 @@ public final class ChatInputDictationTextEffect {
+         }
+         self.updateOverlays(now: now)
+ 
++        // The canvas redraws whole paragraph bitmaps when its text attributes change. Keep the
++        // live reveal and color blend on Core Animation layers, and repaint only on handover.
++        if self.canvasWordLayout != nil {
++            var runs: [ChatInputDictationTextColorRun] = []
++            if self.volatileStart < self.text.length {
++                runs.append(ChatInputDictationTextColorRun(range: NSRange(location: self.location + self.volatileStart, length: self.text.length - self.volatileStart),
++                                                          color: self.baseColor.withMultipliedAlpha(0.55)))
++            }
++            for range in self.overlays.map(\.range) + self.pendingWords.map(\.range) {
++                runs.append(ChatInputDictationTextColorRun(range: NSRange(location: self.location + range.location, length: range.length), color: .clear))
++            }
++            if self.lastAppliedRuns != runs {
++                self.lastAppliedRuns = runs
++                self.apply?(runs)
++            }
++            if self.overlays.isEmpty && self.pendingWords.isEmpty {
++                self.displayLink?.invalidate()
++                self.displayLink = nil
++            }
++            return
++        }
++
+         let length = self.text.length
+         var isAnimating = !self.pendingWords.isEmpty || !self.overlays.isEmpty
+         self.updateLight(now: now, dt: dt, length: length)
+@@ -935,7 +997,7 @@ public final class ChatInputDictationTextEffect {
+         }
+ 
+         // With words drawn over the text, the field's own come in only as those finish; without, right away.
+-        let hasOverlays = self.textView != nil
++        let hasOverlays = self.textView != nil || self.canvasWordLayout != nil
+         let revealDelay = hasOverlays ? self.focusDuration : 0.0
+         let revealDuration = hasOverlays ? ChatInputDictationTextEffect.handOverDuration : 0.22
+ 
+diff --git a/submodules/TelegramUI/Components/Chat/ChatInputTextNode/Sources/ChatRichTextInputNode.swift b/submodules/TelegramUI/Components/Chat/ChatInputTextNode/Sources/ChatRichTextInputNode.swift
+index 4a1b41b9fb56f9026e0134b3408a5bc92dfd4ae7..f60cfa422b46f35e8ef4fca72f70be83231497b0 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatInputTextNode/Sources/ChatRichTextInputNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatInputTextNode/Sources/ChatRichTextInputNode.swift
+@@ -336,6 +336,7 @@ public protocol ChatRichTextInputNode: AnyObject {
+     /// Transform of the editor backend's default edit-menu elements (e.g. swap in the chat "Format" submenu),
+     /// forwarded to the editor's menu. No-op on the legacy backend (it uses the `chatInputTextNodeMenu` delegate).
+     var contextMenuItemsProvider: ((_ defaultElements: [UIMenuElement]) -> [UIMenuElement])? { get set }
++    var caretMenuAction: (() -> UIMenuElement?)? { get set }
+ 
+     /// Fired when the native editor wants its table row/column structural menu presented; the PANEL presents it
+     /// as a ContextController. No-op on the legacy backend (it has no tables).
+@@ -1093,6 +1094,7 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
+ 
+     // The legacy backend builds its menu via ChatTextInputPanelNode.chatInputTextNodeMenu; this hook is unused.
+     var contextMenuItemsProvider: ((_ defaultElements: [UIMenuElement]) -> [UIMenuElement])?
++    var caretMenuAction: (() -> UIMenuElement?)?
+ 
+     // The legacy backend has no tables; this hook is never fired.
+     var onRequestTableStructuralMenu: ((TableStructuralMenuRequest) -> Void)?
+diff --git a/submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift b/submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift
+index 4d1368478889f9e85d49254a9459b47207126be9..5d71f02b5d2937d086a5d449290379ec6eb010a9 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift
+@@ -63,6 +63,10 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
+     /// The protocol is class-constrained to `UIView`, so positioning and hit-testing still work
+     /// through it.
+     private let editorView: any RichTextEditor
++    public func setTransientTextColors(_ runs: [(range: NSRange, color: UIColor)]) {
++        (self.editorView as? RichTextEditorView)?.setDictationColors(runs)
++    }
++
+     private let baseFontSize: CGFloat = 17.0
+ 
+     private var trackedInsets: UIEdgeInsets = .zero
+@@ -917,6 +921,10 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
+         get { self.editorView.contextMenuItemsProvider }
+         set { self.editorView.contextMenuItemsProvider = newValue }
+     }
++    public var caretMenuAction: (() -> UIMenuElement?)? {
++        get { self.editorView.caretMenuAction }
++        set { self.editorView.caretMenuAction = newValue }
++    }
+ 
+     public var onRequestTableStructuralMenu: ((TableStructuralMenuRequest) -> Void)? {
+         get { self.editorView.onRequestTableStructuralMenu }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatDraftDictation.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatDraftDictation.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..bcb31608918afd5af05a909126c173265ebf8eee
+--- /dev/null
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatDraftDictation.swift
+@@ -0,0 +1,218 @@
++import UIKit
++import RichTextEditorUIKit
++import Display
++import ComponentFlow
++import GlassBackgroundComponent
++import ChatInputDictation
++import ChatPresentationInterfaceState
++import TelegramPresentationData
++import UndoUI
++
++/// Dictation launched from the chat caret menu.
++final class ChatDraftDictation {
++    private weak var panel: ChatTextInputPanelNode?
++    private var wave: ChatInputDictationSendWaveView?
++    private var stopButton: DraftDictationStopPill?
++    private let words = ChatInputDictationTextEffect()
++    private var glow: ChatInputDictationGlowView?
++    private(set) var session: ChatInputCaretDictation?
++
++    init(panel: ChatTextInputPanelNode) {
++        self.panel = panel
++    }
++
++    func start() {
++        guard let panel, let context = panel.context, let state = panel.presentationInterfaceState,
++              panel.offersDraftDictation, self.session == nil, let node = panel.richTextInputNode else { return }
++        if ChatInputCaretDictation.focusedInput(in: node.inputView) == nil { panel.ensureFocused() }
++        guard let input = ChatInputCaretDictation.focusedInput(in: node.inputView), let session = ChatInputCaretDictation(input: input) else { return }
++        self.session = session
++        self.words.textView = node.glyphHostTextView
++        self.words.canvasWordLayout = nil
++        if self.words.textView == nil {
++            var ancestor: UIView? = input
++            while let view = ancestor {
++                if let editor = view as? RichTextEditorView {
++                    self.words.canvasWordLayout = { [weak editor] in editor?.dictationWordLayout($0) }
++                    break
++                }
++                ancestor = view.superview
++            }
++        }
++        self.words.fieldView = panel.textInputContainerBackgroundView
++        self.words.apply = { [weak panel] runs in
++            panel?.richTextInputNode?.setTransientTextColors(runs.map { (range: $0.range, color: $0.color) })
++        }
++        session.textChanged = { [weak self] text, volatileLength, location in
++            guard !UIAccessibility.isReduceMotionEnabled else { return }
++            self?.words.setText(text, volatileLength: volatileLength, location: location)
++        }
++        session.level = { [weak self] value in
++            self?.wave?.setLevel(CGFloat(value))
++            self?.glow?.setLevel(CGFloat(value))
++        }
++        session.downloadChanged = { [weak self] value in
++            self?.stopButton?.button.accessibilityValue = value.map { "\(Int($0 * 100))%" }
++        }
++        session.completed = { [weak self, weak panel] failure in
++            guard let self else { return }
++            self.finish()
++            if let failure {
++                let message = chatInputDictationFailureText(failure, speechDenied: state.strings.Chat_Dictation_ErrorSpeechDenied, unavailable: state.strings.Chat_Dictation_ErrorUnavailable, generic: state.strings.Chat_Dictation_ErrorGeneric)
++                panel?.interfaceInteraction?.displayUndo(.info(title: nil, text: message, timeout: nil, customUndoText: nil))
++            }
++        }
++        panel.requestLayout()
++        session.start(context: context, languages: panel.dictation.dictationLanguages(), present: { [weak panel] overlay, _ in
++            panel?.interfaceInteraction?.presentGlobalOverlayController(overlay, nil)
++        })
++    }
++
++    func takeForEditor() -> ChatInputCaretDictation? {
++        guard let session, session.detachForEditor() else { return nil }
++        self.finish()
++        return session
++    }
++
++    private func finish() {
++        self.session = nil
++        self.words.clear()
++        self.finishGlow()
++        if let stop = self.stopButton {
++            self.stopButton = nil
++            stop.isUserInteractionEnabled = false
++            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.16, animations: {
++                stop.alpha = 0
++            }, completion: { _ in stop.removeFromSuperview() })
++        }
++        if let wave {
++            wave.settle { [weak self, weak wave] in
++                guard let self, let wave, self.wave === wave, self.session == nil else { return }
++                self.wave = nil
++                wave.removeFromSuperview()
++                self.panel?.sendActionButtons.sendIconHidden = false
++            }
++        }
++        self.panel?.requestLayout()
++    }
++
++    @objc private func stopPressed() {
++        self.session?.stop()
++    }
++
++    private func finishGlow() {
++        guard let glow = self.glow else { return }
++        self.glow = nil
++        glow.setListening(false)
++        if glow.window == nil || UIAccessibility.isReduceMotionEnabled {
++            glow.removeFromSuperview()
++            glow.interiorView.removeFromSuperview()
++        } else {
++            glow.becameIdle = { [weak glow] in
++                glow?.removeFromSuperview()
++                glow?.interiorView.removeFromSuperview()
++            }
++            glow.fadeOut(duration: 0.24)
++        }
++    }
++
++    func layout(visible: Bool, fieldFrame: CGRect, cornerRadius: CGFloat, actionFrame: CGRect, state: ChatPresentationInterfaceState, transition: ContainedViewLayoutTransition) {
++        guard let panel else { return }
++        guard visible else { return }
++        self.session?.checkInsertion()
++        let field = panel.textInputContainerBackgroundView.contentView
++        guard self.session != nil else { return }
++        let buttons = panel.sendActionButtons
++        let accent = buttons.customSendColor ?? state.theme.chat.inputPanel.panelControlAccentColor
++        self.words.updateColors(baseColor: state.theme.chat.inputPanel.primaryTextColor, accentColor: accent)
++        let bounds = buttons.sendContainerNode.bounds
++        let wave = self.wave ?? ChatInputDictationSendWaveView()
++        if self.wave == nil {
++            self.wave = wave
++            buttons.sendContainerNode.view.addSubview(wave)
++            wave.startOnGlyph()
++        }
++        buttons.sendIconHidden = true
++        wave.frame = bounds
++        wave.update(size: bounds.size, color: chatInputDictationSendGlyphColor(theme: state.theme), icon: buttons.sendButton.imageNode.image, iconCenter: bounds.center)
++        wave.setListening(!UIAccessibility.isReduceMotionEnabled)
++        if let overlay = panel.viewForOverlayContent {
++            let stop = self.stopButton ?? DraftDictationStopPill(frame: .zero)
++            if self.stopButton == nil {
++                self.stopButton = stop
++                stop.button.addTarget(self, action: #selector(self.stopPressed), for: .touchUpInside)
++                overlay.addSubview(stop)
++                if !UIAccessibility.isReduceMotionEnabled {
++                    stop.alpha = 0
++                    stop.transform = CGAffineTransform(translationX: 0, y: 3)
++                    UIView.animate(withDuration: 0.2) {
++                        stop.alpha = 1
++                        stop.transform = .identity
++                    }
++                }
++            }
++            let size = stop.update(theme: state.theme, title: state.strings.VoiceOver_Chat_Stop, label: state.strings.Chat_Dictation_Stop, transition: transition)
++            let frame = CGRect(x: fieldFrame.minX, y: fieldFrame.minY - 38, width: ceil(size.width), height: 32)
++            if stop.bounds.isEmpty { stop.frame = frame } else { transition.updateFrame(view: stop, frame: frame) }
++
++        }
++        if UIAccessibility.isReduceMotionEnabled {
++            self.finishGlow()
++        } else if let glow = self.glow {
++            glow.layout(fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: accent, isDark: state.theme.overallDarkAppearance, transition: transition)
++        } else {
++            let glow = ChatInputDictationGlowView()
++            self.glow = glow
++            field.insertSubview(glow.interiorView, at: 0)
++            panel.view.insertSubview(glow, aboveSubview: panel.glassBackgroundContainer)
++            glow.layout(fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: accent, isDark: state.theme.overallDarkAppearance, transition: .immediate)
++            glow.start(origin: panel.view.convert(actionFrame.center, to: glow))
++        }
++    }
++}
++
++
++/// Uses the same panel glass and explicit Telegram appearance as the Enhance control above a draft.
++private final class DraftDictationStopPill: UIView {
++    let button = HighlightTrackingButton()
++    private let glass = GlassBackgroundView()
++    private let label = UILabel()
++    private let icon = UIImageView()
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++        self.addSubview(self.glass)
++        self.glass.contentView.addSubview(self.icon)
++        self.glass.contentView.addSubview(self.label)
++        self.glass.contentView.addSubview(self.button)
++        self.icon.image = UIImage(systemName: "stop.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))?.withRenderingMode(.alwaysTemplate)
++        self.icon.contentMode = .center
++        self.label.font = Font.semibold(15)
++        self.label.isAccessibilityElement = false
++        self.button.isAccessibilityElement = true
++        self.button.accessibilityTraits = .button
++        self.button.highligthedChanged = { [weak self] highlighted in
++            self?.icon.alpha = highlighted ? 0.6 : 1
++            self?.label.alpha = highlighted ? 0.6 : 1
++        }
++    }
++
++    required init?(coder: NSCoder) { preconditionFailure() }
++
++    func update(theme: PresentationTheme, title: String, label: String, transition: ContainedViewLayoutTransition) -> CGSize {
++        self.label.text = title
++        self.label.textColor = theme.chat.inputPanel.primaryTextColor
++        self.icon.tintColor = theme.chat.inputPanel.primaryTextColor
++        self.button.accessibilityLabel = label
++        let textSize = self.label.sizeThatFits(CGSize(width: 240, height: 32))
++        let size = CGSize(width: ceil(12 + 12 + 6 + textSize.width + 12), height: 32)
++        let bounds = CGRect(origin: .zero, size: size)
++        self.glass.frame = bounds
++        self.glass.update(size: size, cornerRadius: size.height / 2, isDark: theme.overallDarkAppearance,
++                          tintColor: .init(kind: .panel), isInteractive: true, transition: ComponentTransition(transition))
++        self.icon.frame = CGRect(x: 12, y: 0, width: 12, height: size.height)
++        self.label.frame = CGRect(x: 30, y: 0, width: ceil(textSize.width), height: size.height)
++        self.button.frame = bounds
++        return size
++    }
++}
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelDictation.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelDictation.swift
+index 1e40951f3a0a3b29ff3ee7405965b5857215c8d6..9d2fdae3784f6be5f1aba9b13aafb9aa0c45db9e 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelDictation.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelDictation.swift
+@@ -1317,7 +1317,7 @@ final class ChatTextInputPanelDictation {
+         if isLit || self.glow != nil || self.aiSend != nil {
+             // It starts where the field was, and moves on with it.
+             let glow = self.makeGlowIfNeeded(fieldFrame: previousFieldFrame ?? fieldFrame, cornerRadius: cornerRadius, theme: theme)
+-            self.layoutGlow(glow, fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: accentColor, isDark: theme.overallDarkAppearance, transition: transition)
++            glow.layout(fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: accentColor, isDark: theme.overallDarkAppearance, transition: transition)
+         }
+         self.updateSendButtonFace(interfaceState: interfaceState)
+ 
+@@ -1376,13 +1376,6 @@ final class ChatTextInputPanelDictation {
+         self.runMergeIfKeyboardLaidOut()
+     }
+ 
+-    private func layoutGlow(_ glow: ChatInputDictationGlowView, fieldFrame: CGRect, cornerRadius: CGFloat, accentColor: UIColor, isDark: Bool, transition: ContainedViewLayoutTransition) {
+-        let glowFrame = ChatInputDictationGlowView.frame(fieldFrame: fieldFrame)
+-        transition.updateFrame(view: glow, frame: glowFrame)
+-        transition.updateFrame(view: glow.interiorView, frame: CGRect(origin: CGPoint(), size: fieldFrame.size))
+-        glow.update(size: glowFrame.size, cornerRadius: cornerRadius, accentColor: accentColor, isDark: isDark, transition: transition)
+-    }
+-
+     func makeGlowIfNeeded(fieldFrame: CGRect, cornerRadius: CGFloat, theme: PresentationTheme) -> ChatInputDictationGlowView {
+         if let current = self.glow {
+             return current
+@@ -1396,7 +1389,7 @@ final class ChatTextInputPanelDictation {
+             panel.textInputContainerBackgroundView.contentView.insertSubview(glow.interiorView, at: 0)
+             panel.view.insertSubview(glow, aboveSubview: panel.glassBackgroundContainer)
+         }
+-        self.layoutGlow(glow, fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: theme.chat.inputPanel.panelControlAccentColor, isDark: theme.overallDarkAppearance, transition: .immediate)
++        glow.layout(fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: theme.chat.inputPanel.panelControlAccentColor, isDark: theme.overallDarkAppearance, transition: .immediate)
+         return glow
+     }
+ 
+@@ -1417,6 +1410,15 @@ final class ChatTextInputPanelDictation {
+     }
+ }
+ 
++extension ChatInputDictationGlowView {
++    func layout(fieldFrame: CGRect, cornerRadius: CGFloat, accentColor: UIColor, isDark: Bool, transition: ContainedViewLayoutTransition) {
++        let glowFrame = ChatInputDictationGlowView.frame(fieldFrame: fieldFrame)
++        transition.updateFrame(view: self, frame: glowFrame)
++        transition.updateFrame(view: self.interiorView, frame: CGRect(origin: CGPoint(), size: fieldFrame.size))
++        self.update(size: glowFrame.size, cornerRadius: cornerRadius, accentColor: accentColor, isDark: isDark, transition: transition)
++    }
++}
++
+ /// The style menu's source: the Enhance control's glass, which the menu grows out of (upwards). The menu stays in the
+ /// app's window with the control, under the keyboard if one is up, and leaves the keyboard alone.
+ func chatInputDictationOnScreenRect(_ rect: CGRect, of view: UIView, in target: UIView) -> CGRect {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+index 22e73b77c090cb7be5d80cd8308ab6849fc151a7..28e5d96d5db72ff78fdcaa1b94f1a89ef64e061c 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+@@ -422,6 +422,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         return chatInputDictationLayoutTransition
+     }
+ 
++    private var draftDictation: ChatDraftDictation?
++    private(set) var offersDraftDictation = false
+     private var dictationStorage: ChatTextInputPanelDictation?
+     /// The chat whose "Always use in this chat" AI parameters are followed.
+     private var alwaysAIPeerId: EnginePeer.Id?
+@@ -1032,6 +1034,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         self.attachmentButtonDisabledNode.addTarget(self, action: #selector(self.attachmentButtonPressed), forControlEvents: .touchUpInside)
+   
+         self.sendActionButtons.sendButtonLongPressed = { [weak self] node, gesture in
++            guard self?.draftDictation?.session == nil else { return }
+             self?.interfaceInteraction?.displaySendMessageOptions(node, gesture)
+         }
+         
+@@ -1249,6 +1252,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+     }
+     
+     deinit {
++        self.draftDictation?.session?.completed = nil
++        self.draftDictation?.session?.cancel()
+         self.statusDisposable.dispose()
+         self.agentSettingsDisposable.dispose()
+         self.agentModelsDisposable.dispose()
+@@ -1263,7 +1268,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+     
+     override public func didExitHierarchy() {
+         super.didExitHierarchy()
+-        // The chat left the screen: dictation stops listening, what was heard stays.
++        // An attachment picker can temporarily cover the same composer.
++        if let controller = self.interfaceInteraction?.chatController(),
++           let navigation = controller.navigationController,
++           !navigation.viewControllers.contains(where: { $0 === controller }) || (navigation.topViewController is ChatController && navigation.topViewController !== controller) {
++            self.draftDictation?.session?.cancel()
++        }
+         self.dictationStorage?.stopListening()
+     }
+     
+@@ -1423,6 +1433,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             }
+         }
+         if #available(iOS 16.0, *) {
++            richTextInputNode.caretMenuAction = { [weak self] in self?.makeDraftDictationAction() }
+             richTextInputNode.contextMenuItemsProvider = { [weak self] defaultElements in
+                 return self?.buildRichTextContextMenuElements(defaultElements: defaultElements) ?? defaultElements
+             }
+@@ -2195,7 +2206,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         let inputHasActualText = !isRecording && !(self.richTextInputNode?.inputContentIsEmpty ?? true)
+         // While dictating the field is a text field with its send button, before any word has come in too.
+         let isDictating = self.dictationStorage?.isDictating ?? false
+-        let inputHasText = !isRecording && (inputHasActualText || isDictating)
++        let inputHasText = !isRecording && (inputHasActualText || isDictating || self.draftDictation?.session != nil)
+         
+         // A drag from the microphone up and to the left turns a voice recording into dictation.
+         let couldDictate = !sendingTextDisabled && self.dictation.canDictate(interfaceState: interfaceState)
+@@ -2369,6 +2380,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         var menuTextSize = self.menuButtonTextNode.frame.size
+         if self.presentationInterfaceState != interfaceState || isFirstTime {
+             let previousState = self.presentationInterfaceState
++            if previousState?.chatLocation != interfaceState.chatLocation { self.draftDictation?.session?.cancel() }
+             self.presentationInterfaceState = interfaceState
+             
+             if case .webView = interfaceState.botMenuButton, self.menuButtonIconNode.iconState == .menu {
+@@ -2913,6 +2925,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             rightSlowModeInset = max(0.0, slowModeButtonSize.width + 4.0)
+             hasSlowmodeButton = true
+         }
++        let offersDraftDictation = !isRecording && !isDictating && !sendingTextDisabled && !isAgentLayout
++            && !hasMediaDraft && !hasForward && !hasSlowmodeButton && !self.extendedSearchLayout
++            && interfaceState.editMessageState == nil && ChatInputDictationModels.speechSettings.liveText
++            && self.context.map { ChatInputDictationModels.isOfferedOnDevice(context: $0) } == true
++        self.offersDraftDictation = offersDraftDictation
+         self.rightSlowModeInset = rightSlowModeInset
+         
+         if buttonTitleUpdated && !transition.isAnimated {
+@@ -4188,6 +4205,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         }
+         
+         transition.updateBounds(node: self.sendActionButtons, bounds: CGRect(origin: CGPoint(), size: sendActionButtonsFrame.size))
++        self.draftDictation?.layout(visible: offersDraftDictation, fieldFrame: textInputContainerBackgroundFrame, cornerRadius: floor(minimalInputHeight * 0.5),
++            actionFrame: sendActionButtonsFrame,
++            state: interfaceState, transition: transition)
+         if let (rect, containerSize) = self.absoluteRect {
+             self.sendActionButtons.updateAbsoluteRect(CGRect(x: rect.origin.x + sendActionButtonsFrame.origin.x, y: rect.origin.y + sendActionButtonsFrame.origin.y, width: sendActionButtonsFrame.width, height: sendActionButtonsFrame.height), within: containerSize, transition: transition)
+         }
+@@ -5717,6 +5737,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+     }
+     
+     public func chatInputTextNodeDidChangeSelection(dueToEditing: Bool) {
++        self.draftDictation?.session?.checkInsertion()
+         if !dueToEditing && !self.updatingInputState {
+             let inputTextState = self.inputTextState
+             self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
+@@ -5897,6 +5918,21 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         return nil
+     }
+     
++    private func makeDraftDictationAction() -> UIAction? {
++        guard self.offersDraftDictation, self.draftDictation?.session == nil, let strings = self.strings else { return nil }
++        let title: String
++        switch strings.baseLanguageCode {
++        case "ru": title = "Диктовать"
++        case "en": title = "Dictate"
++        default: title = strings.SpeechToText_FeatureDictationTitle
++        }
++        return UIAction(title: title, image: UIImage(systemName: "mic")) { [weak self] _ in
++            guard let self, self.offersDraftDictation else { return }
++            if self.draftDictation == nil { self.draftDictation = ChatDraftDictation(panel: self) }
++            self.draftDictation?.start()
++        }
++    }
++
+     var suggestedActionCounter: Int = 0
+     
+     @available(iOS 13.0, *)
+@@ -5995,6 +6031,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             let formatMenu = UIMenu(title: self.strings?.TextFormat_Format ?? "Format", image: nil, children: children)
+             actions.insert(formatMenu, at: 1)
+         }
++        if let dictate = self.makeDraftDictationAction() { actions.insert(dictate, at: 0) }
+         return UIMenu(children: actions)
+     }
+ 
+@@ -6077,6 +6114,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         var elements = defaultElements.filter { ($0 as? UIMenu)?.identifier != UIMenu.Identifier("org.telegram.RichTextEditor.format") }
+         let insertIndex = min(1, elements.count)
+         elements.insert(formatMenu, at: insertIndex)
++        if let dictate = self.makeDraftDictationAction() { elements.insert(dictate, at: 0) }
+         return elements
+     }
+ 
+@@ -6595,15 +6633,20 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+     /// `onPasteMedia` hook so detection can't drift. It READS the clipboard, so it may only run for a
+     /// paste the user asked for; `canPasteMedia` answers from `pasteboardMayHoldMedia()` instead.
+     public func handlePastedMedia(perform: Bool) -> Bool {
++        func pasteAttachment(_ media: ChatTextInputPanelPasteData) {
++            guard perform else { return }
++            self.draftDictation?.session?.cancel()
++            self.paste(media)
++        }
+         let pasteboard = UIPasteboard.general
+         if let data = pasteboard.data(forPasteboardType: "com.compuserve.gif") {
+-            if perform { self.paste(.gif(data)) }
++            pasteAttachment(.gif(data))
+             return true
+         } else if let data = pasteboard.data(forPasteboardType: "public.mpeg-4") {
+-            if perform { self.paste(.video(data)) }
++            pasteAttachment(.video(data))
+             return true
+         } else if let data = pasteboard.data(forPasteboardType: "public.heics") {
+-            if perform { self.paste(.animatedSticker(data)) }
++            pasteAttachment(.animatedSticker(data))
+             return true
+         } else {
+             var images: [UIImage] = []
+@@ -6630,14 +6673,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+                 if maxSide.isZero { return true }
+                 let aspectRatio = min(image.size.width, image.size.height) / maxSide
+                 if isMemoji || (imageHasTransparency(image) && aspectRatio > 0.2) {
+-                    if perform { self.paste(.sticker(image.fixedOrientation(), isMemoji)) }
++                    pasteAttachment(.sticker(image.fixedOrientation(), isMemoji))
+                     return true
+                 }
+             }
+             if !images.isEmpty {
+                 // A photo copied in Photos decodes with its EXIF orientation in `imageOrientation` over unrotated
+                 // pixels; the media editor reads `cgImage`, so hand it upright pixels (bugs.telegram.org c/67904).
+-                if perform { self.paste(.images(images.map { $0.fixedOrientation() })) }
++                pasteAttachment(.images(images.map { $0.fixedOrientation() }))
+                 return true
+             }
+         }
+@@ -6648,7 +6691,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         return self.chatInputTextNodeShouldPaste()
+     }
+     
++    public func takeDictationForExpandedEditor() -> ChatInputCaretDictation? {
++        return self.draftDictation?.takeForEditor()
++    }
++
+     @objc func sendButtonPressed() {
++        // Commit exactly the draft displayed at tap time before entering the normal send flow.
++        self.draftDictation?.session?.cancel()
+         if self.dictationStorage?.sendTapped() == true {
+             return
+         }
+@@ -7178,6 +7227,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+             self.audioRecordingRemoveAnimationState = .previewToAttachButton
+             self.interfaceInteraction?.deleteRecordedMedia()
+         } else {
++            self.draftDictation?.session?.cancel()
+             self.displayAttachmentMenu()
+         }
+     }
+diff --git a/submodules/TelegramUI/Components/RichTextAttachmentScreen/BUILD b/submodules/TelegramUI/Components/RichTextAttachmentScreen/BUILD
+index d6ad8734a5829819141cf1e49655fe2e207dee37..08d186b2a76e781c6ef543decb848b956c8304cc 100644
+--- a/submodules/TelegramUI/Components/RichTextAttachmentScreen/BUILD
++++ b/submodules/TelegramUI/Components/RichTextAttachmentScreen/BUILD
+@@ -12,6 +12,7 @@ swift_library(
+     deps = [
+         "//submodules/AsyncDisplayKit",
+         "//submodules/Display",
++        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+         "//submodules/ComponentFlow",
+         "//submodules/Components/ComponentDisplayAdapters",
+         "//submodules/TelegramCore",
+diff --git a/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift b/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
+index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..0b6a85263ecb6e8d93571f9cff8e1ca4a9f9193f 100644
+--- a/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
++++ b/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
+@@ -22,6 +22,7 @@ import ContextUI
+ import TelegramCore
+ import CheckNode
+ import GlassControls
++import ChatInputDictation
+ import ChatRichTextEditorComposer
+ import ChatTextLinkEditUI
+ import TextFormat
+@@ -292,6 +293,20 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+         }
+     }
+     
++    public var continuingDictation: ChatInputCaretDictation?
++
++    public override func viewDidAppear(_ animated: Bool) {
++        super.viewDidAppear(animated)
++        if let take = self.continuingDictation {
++            self.continuingDictation = nil
++            if let view = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View {
++                view.queueContinuingDictation(take)
++            } else {
++                take.cancel()
++            }
++        }
++    }
++
+     public var requestAttachmentMenuExpansion: () -> Void = {}
+     public var updateNavigationStack: (@escaping ([AttachmentContainable]) -> ([AttachmentContainable], AttachmentMediaPickerContext?)) -> Void = { _ in }
+     public var parentController: () -> ViewController? = { return nil }
+@@ -387,6 +402,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+             guard let self, let syncContent = self.syncContent, let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
+                 return true
+             }
++            componentView.cancelDictation()
+             syncContent(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles)
+             return true
+         }
+@@ -400,6 +416,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+         guard let syncContent = self.syncContent, let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
+             return
+         }
++        componentView.cancelDictation()
+         syncContent(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles)
+     }
+     
+@@ -407,6 +424,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+         guard let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
+             return
+         }
++        componentView.cancelDictation()
+         if !componentView.requiresTextFallback && !componentView.isSendRichFormattingLocked {
+             self.complete(withoutFormatting: false)
+             return
+@@ -459,6 +477,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+             self.dismiss()
+             return
+         }
++        componentView.cancelDictation()
+         syncContent(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles)
+         self.dismiss()
+     }
+@@ -655,6 +674,8 @@ final class RichTextAttachmentScreenComponent: Component {
+         private var preuploadObservers: [EngineMedia.Id: Disposable] = [:]
+ 
+         deinit {
++            self.dictation?.completed = nil
++            self.dictation?.cancel()
+             for (_, disposable) in self.preuploadObservers {
+                 disposable.dispose()
+             }
+@@ -806,6 +827,114 @@ final class RichTextAttachmentScreenComponent: Component {
+         
+         private let actionBar = ComponentView<Empty>()
+         private let aiButton = ComponentView<Empty>()
++        private let dictationButton = ComponentView<Empty>()
++        private let dictationWords = ChatInputDictationTextEffect()
++        private var listeningControl: ChatCaretDictationControl?
++        private var dictation: ChatInputCaretDictation? {
++            didSet { (self.editor as? RichTextEditorView)?.isDictatingText = self.dictation != nil }
++        }
++
++        private var pendingDictation: ChatInputCaretDictation?
++
++        func queueContinuingDictation(_ take: ChatInputCaretDictation) {
++            self.pendingDictation = take
++            self.resumeWhenVisible()
++        }
++
++        // Telegram presents this controller before attaching the new navigation container to its
++        // window. UIKit grants keyboard focus only after that attachment and layout have completed.
++        private func resumeWhenVisible() {
++            guard self.window != nil, let take = self.pendingDictation else { return }
++            DispatchQueue.main.async { [weak self, weak take] in
++                guard let self, let take, self.pendingDictation === take,
++                      self.editor.window != nil else { return }
++                self.pendingDictation = nil
++                self.beginDictation(continuing: take)
++            }
++        }
++
++        func cancelDictation() {
++            self.pendingDictation?.cancel()
++            self.pendingDictation = nil
++            self.dictation?.cancel()
++        }
++
++        override func didMoveToWindow() {
++            super.didMoveToWindow()
++            if self.window != nil {
++                self.resumeWhenVisible()
++                self.dictation?.checkInsertion()
++            }
++        }
++
++        func beginDictation(continuing take: ChatInputCaretDictation? = nil) {
++            guard self.dictation == nil, let component, let environment,
++                  let controller = environment.controller() as? RichTextAttachmentScreen else { return }
++            if ChatInputCaretDictation.focusedInput(in: self.editor) == nil {
++                self.editor.becomeFirstResponder()
++            }
++            guard let input = ChatInputCaretDictation.focusedInput(in: self.editor),
++                  let dictation = take ?? ChatInputCaretDictation(input: input) else { take?.cancel(); return }
++            let languages = ChatInputDictationLanguages.dictationCandidates(
++                remembered: nil, currentKeyboard: input.textInputMode?.primaryLanguage,
++                keyboardIsUp: environment.inputHeight > 0,
++                keyboards: ChatInputDictationLanguages.dictationKeyboards(
++                    inputModes: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage },
++                    appLanguage: environment.strings.baseLanguageCode
++                )
++            )
++            self.dictation = dictation
++            self.dictationWords.updateColors(baseColor: environment.theme.list.itemPrimaryTextColor, accentColor: environment.theme.list.itemAccentColor)
++            if let editor = self.editor as? RichTextEditorView {
++                self.dictationWords.canvasWordLayout = { [weak editor] in editor?.dictationWordLayout($0) }
++            }
++            self.dictationWords.apply = { [weak self] runs in
++                (self?.editor as? RichTextEditorView)?.setDictationColors(runs.map { (range: $0.range, color: $0.color) })
++            }
++            dictation.textChanged = { [weak self] text, volatileLength, location in
++                guard !UIAccessibility.isReduceMotionEnabled else { return }
++                self?.dictationWords.setText(text, volatileLength: volatileLength, location: location)
++            }
++            dictation.level = { [weak self] level in
++                self?.listeningControl?.setLevel(CGFloat(level))
++            }
++            dictation.downloadChanged = { [weak self] progress in
++                self?.listeningControl?.displayDownload(progress)
++            }
++            dictation.completed = { [weak self, weak controller] failure in
++                guard let self else { return }
++                self.dictationWords.clear()
++                self.dictation = nil
++                self.componentState?.updated(transition: .immediate)
++                guard let failure, let controller else { return }
++                let data = component.context.sharedContext.currentPresentationData.with { $0 }
++                let message: String
++                switch failure {
++                case .speechDenied: message = data.strings.Chat_Dictation_ErrorSpeechDenied
++                case .unavailable: message = data.strings.Chat_Dictation_ErrorUnavailable
++                case .generic: message = data.strings.Chat_Dictation_ErrorGeneric
++                }
++                (controller.parentController() ?? controller).presentInGlobalOverlay(UndoOverlayController(
++                    presentationData: data, content: .info(title: nil, text: message, timeout: nil, customUndoText: nil),
++                    elevatedLayout: true, action: { _ in false }
++                ))
++            }
++            self.componentState?.updated(transition: .immediate)
++            if take != nil {
++                if !dictation.resume(in: input, restoreVisibleText: { text, location in
++                    self.dictationWords.resetText(text, location: location)
++                }) {
++                    self.dictation = nil
++                    dictation.cancel()
++                    self.componentState?.updated(transition: .immediate)
++                }
++                return
++            }
++            dictation.start(context: component.context, languages: languages, present: { [weak controller] overlay, _ in
++                controller?.present(overlay, in: .window(.root))
++            })
++        }
++
+         private let sendButton = ComponentView<Empty>()
+         private let sendButtonExtractedContainer = ContextExtractedContentContainingView()
+ 
+@@ -864,7 +993,9 @@ final class RichTextAttachmentScreenComponent: Component {
+             guard let component = self.component else {
+                 return
+             }
+-            component.presentAttachmentMenu?(request, { [weak self] attachments in
++            guard let presentAttachmentMenu = component.presentAttachmentMenu else { return }
++            self.cancelDictation()
++            presentAttachmentMenu(request, { [weak self] attachments in
+                 guard let self else {
+                     return
+                 }
+@@ -959,6 +1090,7 @@ final class RichTextAttachmentScreenComponent: Component {
+             // Reuse the shared chat link-editing UI (title/selected-text label/URL field + webpage preview),
+             // reading the current selection + existing link from the editor's native API and applying the
+             // result back through it — mirrors the chat composer's `openLinkEditing` rich-text branch.
++            self.cancelDictation()
+             let selectedText = self.editor.selectedText()
+             let existingLink = self.editor.currentLink()
+ 
+@@ -1910,7 +2042,8 @@ final class RichTextAttachmentScreenComponent: Component {
+                     }
+                 }
+                 // Neither editor is a UITextView: the window learns of the end of editing from this (#219).
+-                editor.onResignedFirstResponder = {
++                editor.onResignedFirstResponder = { [weak self] in
++                    self?.dictation?.checkInsertion()
+                     NotificationCenter.default.post(name: windowTextInputDidEndEditingNotification, object: nil)
+                 }
+ 
+@@ -1921,7 +2054,8 @@ final class RichTextAttachmentScreenComponent: Component {
+                 // onChange (user edits/caret moves) skips the guard and correctly schedules a re-layout.
+                 editor.onChange = { [weak self] in
+                     guard let self, !self.isUpdating else { return }
+-                    self.componentState?.updated(transition: .spring(duration: 0.4))
++                    self.dictation?.checkInsertion()
++                    self.componentState?.updated(transition: self.dictation == nil ? .spring(duration: 0.4) : .immediate)
+                     self.reconcilePreupload()
+                 }
+                 // SYNCHRONOUS, and deliberately not `componentState.updated`, which schedules: a
+@@ -2245,6 +2379,8 @@ final class RichTextAttachmentScreenComponent: Component {
+                                         return
+                                     }
+ 
++                                    self.cancelDictation()
++
+                                     // AI edit on the current selection: seed the edit screen with only the
+                                     // selected sub-document (partial table/image coverage expanded to the whole
+                                     // block, both directions) and replace that same range with the result. The
+@@ -2344,6 +2480,8 @@ final class RichTextAttachmentScreenComponent: Component {
+             }
+             let aiButtonWidth = aiButtonSize.width > 0 ? aiButtonSize.width + actionBarSpacing : 0
+ 
++            let offersDictation = ChatInputDictationModels.speechSettings.liveText && ChatInputDictationModels.isOfferedOnDevice(context: component.context)
++            let micWidth: CGFloat = offersDictation ? 44.0 + actionBarSpacing : 0.0
+             var isSendEnabled = true
+             let content = chatInputContent(fromDocument: self.currentDocument, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)
+             if content.isEmptyWhitespaceTrimmed {
+@@ -2367,6 +2505,7 @@ final class RichTextAttachmentScreenComponent: Component {
+                         guard let self, let controller = self.environment?.controller() as? RichTextAttachmentScreen else {
+                             return
+                         }
++                        self.cancelDictation()
+                         controller.displayLongPressSendMenu(sourceSendButton: self.sendButtonExtractedContainer)
+                     } : nil
+                 )),
+@@ -2384,7 +2523,7 @@ final class RichTextAttachmentScreenComponent: Component {
+                     actions: barActions
+                 )),
+                 environment: {},
+-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - bottomRowInsets.left - bottomRowInsets.right - actionBarSpacing - aiButtonWidth - sendButtonSize.width, height: 44.0)
++                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - bottomRowInsets.left - bottomRowInsets.right - actionBarSpacing - aiButtonWidth - micWidth - sendButtonSize.width, height: 44.0)
+             )
+             
+             var bottomInset = max(environment.inputHeight, emojiPanelHeight, environment.safeInsets.bottom)
+@@ -2419,6 +2558,43 @@ final class RichTextAttachmentScreenComponent: Component {
+                 }
+                 transition.setFrame(view: actionBarView, frame: actionBarFrame)
+             }
++            if offersDictation {
++                let micSize = self.dictationButton.update(
++                    transition: transition,
++                    component: AnyComponent(GlassControlGroupComponent(
++                        theme: environment.theme, preferClearGlass: false, background: .panel,
++                        items: [.init(id: 0, content: .icon("Chat/Input/Text/IconMicrophone"), action: { [weak self] in
++                            self?.beginDictation()
++                        }, accessibilityLabel: environment.strings.Chat_Dictation_ConvertToText)], minWidth: 44.0
++                    )),
++                    environment: {}, containerSize: sendButtonSize
++                )
++                if let view = self.dictationButton.view {
++                    if view.superview == nil { self.addSubview(view) }
++                    transition.setFrame(view: view, frame: CGRect(origin: CGPoint(x: sendButtonFrame.minX - actionBarSpacing - micSize.width, y: sendButtonFrame.minY), size: micSize))
++                }
++            } else {
++                self.dictationButton.view?.removeFromSuperview()
++            }
++            if let dictation = self.dictation, let mic = self.dictationButton.view {
++                let control = self.listeningControl ?? ChatCaretDictationControl(frame: .zero)
++                if self.listeningControl == nil {
++                    self.listeningControl = control
++                    self.addSubview(control)
++                    control.stop = { [weak dictation] in dictation?.stop() }
++                    control.displayDownload(dictation.downloadProgress)
++                    if !UIAccessibility.isReduceMotionEnabled {
++                        control.layer.animateAlpha(from: 0, to: 1, duration: 0.18)
++                    }
++                }
++                mic.isHidden = true
++                transition.setFrame(view: control, frame: mic.frame)
++                control.update(theme: environment.theme, accent: environment.theme.list.itemCheckColors.fillColor, label: environment.strings.Chat_Dictation_Stop)
++            } else {
++                self.dictationButton.view?.isHidden = false
++                self.listeningControl?.finish(over: self.dictationButton.view)
++                self.listeningControl = nil
++            }
+             bottomInset += 6.0 + actionBarSize.height + 6.0
+             
+             // The editor no longer tracks the keyboard; supply the bottom obstruction as a scroll inset.
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+Autocorrect.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+Autocorrect.swift
+index 44c0f859cd7ecf194db0fba42ec6af6aaf11893e..5d72599de617364046f3e6e9e0d772089b08e145 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+Autocorrect.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+Autocorrect.swift
+@@ -10,7 +10,8 @@ extension DocumentCanvasView {
+     /// autocorrection — both sides non-empty, whitespace-free, and differing — else nil (multi-word dictation, an
+     /// identity replace, or a non-word replacement is not flagged).
+     func detectAutocorrection(oldText: String?, newText: String) -> String? {
+-        guard let old = oldText, !old.isEmpty, !newText.isEmpty, old != newText,
++        // A revised speech hypothesis is also a single-token replacement. It cannot be reverted as a keyboard correction.
++        guard !isDictatingText, let old = oldText, !old.isEmpty, !newText.isEmpty, old != newText,
+               !old.contains(where: { $0.isWhitespace }), !newText.contains(where: { $0.isWhitespace }) else { return nil }
+         return old
+     }
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+EditMenuActions.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+EditMenuActions.swift
+index db341423bba8fb71553f04716e9a2e45b2d3977c..b1bfc49b39d999528089110b148ab73f14b7bdff 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+EditMenuActions.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+EditMenuActions.swift
+@@ -19,6 +19,9 @@ extension DocumentCanvasView {
+                              suggestedActions: [UIMenuElement]) -> UIMenu? {
+         if pendingSpellingMenu != nil { return UIMenu(children: spellingGuessMenuElements()) }
+         if imageSelection != nil { return nil }   // media atom: no edit menu — Spoiler/Delete live in the host's "•••" media menu; delete is also Backspace on the selected atom
++        if selFrom == selTo, let action = hostCaretMenuAction?() {
++            return UIMenu(children: [action] + suggestedActions)
++        }
+         let defaults = suggestedActions + customEditMenuElements()
+         if selFrom < selTo, let provider = hostContextMenuItemsProvider {
+             return UIMenu(children: provider(defaults))
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+MarkedText.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+MarkedText.swift
+index 5ae8ecf26d9a0be7980a82513c6abf96fb6e49cc..76deca644abd211b902ea5a670647bf34f9fa6ec 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+MarkedText.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+MarkedText.swift
+@@ -242,7 +242,7 @@ extension DocumentCanvasView {
+     /// rects. Empty when not composing. A PREDICTION is rendered as grey ghost text (no underline —
+     /// see `refreshPredictionStyling`), so only CJK/IME composition gets the underline. Render-only.
+     func markedTextDecorations() -> [CGRect] {
+-        guard let m = markedRange, m.to > m.from, !markedTextIsPrediction else { return [] }
++        guard !isDictatingText, let m = markedRange, m.to > m.from, !markedTextIsPrediction else { return [] }
+         return selectionRects(globalFrom: m.from, globalTo: m.to)
+     }
+ 
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+SpellCheck.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+SpellCheck.swift
+index 0c336c917e4b214f39b259d8acc57c4dcdb92b52..5bd5e61f54ca523f968b0f9602530dda38552e72 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+SpellCheck.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView+SpellCheck.swift
+@@ -226,6 +226,7 @@ extension DocumentCanvasView {
+     /// Composited by `SelectionHighlightView.draw`. Own-drawn underlines, grouped by style so each style's
+     /// color, dash, and width apply together (dotted red/green spelling/grammar; solid periwinkle correction).
+     func drawSpellingUnderlines(in ctx: CGContext) {
++        guard !isDictatingText else { return }
+         let lines = spellingUnderlineRects()
+         guard !lines.isEmpty else { return }
+         ctx.saveGState()
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView.swift
+index 88acb5e159e10eda4dec0986110446457df0fd00..107b86ee67317b1fe166f278115c38de693700b7 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/DocumentCanvasView.swift
+@@ -779,6 +779,7 @@ class DocumentCanvasView: UIView {
+     /// and only for a non-collapsed selection. nil ⇒ the editor's default menu. (iOS 13–15 keeps its built-in
+     /// items — see DocumentCanvasView+EditMenu; UIMenuItem cannot carry a closure.)
+     final var hostContextMenuItemsProvider: ((_ defaultElements: [UIMenuElement]) -> [UIMenuElement])?
++    final var hostCaretMenuAction: (() -> UIMenuElement?)?
+     var editMenuStrings: RichTextEditorMenuStrings = .default
+     /// Host hook for the table row/column structural menu. Fired from the `.menu` handle-tap case with a
+     /// framework-agnostic description; the host presents its own ContextController. nil ⇒ no menu shown.
+@@ -988,6 +989,12 @@ class DocumentCanvasView: UIView {
+     ///
+     /// TASK 41: a READ-ONLY projection, like `markedRange` above. The backend's accessor ANDs the flag
+     /// with "a range exists", so this can never read `true` while nothing is composing.
++    final var isDictatingText = false {
++        didSet {
++            if isDictatingText != oldValue { setNeedsSpellUnderlineDisplay() }
++        }
++    }
++
+     final var markedTextIsPrediction: Bool { inputBackend.isComposingPrediction }
+     /// The layout currently carrying the grey prediction-ghost rendering colour (display-only), so it
+     /// can be cleared when the prediction moves or ends. Weak: the layout is owned by its box.
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/TableBackingView.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/TableBackingView.swift
+index 9904c81905ccc22d0e8dcb07b66ce00dae4f593d..c8cbb15ad10fc36ce5c890c5bf16aa58c05fc4dd 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/TableBackingView.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/TableBackingView.swift
+@@ -151,7 +151,7 @@ final class TableBackingView: BlockBackingView, UIScrollViewDelegate {
+     /// ride horizontal overscroll). Mirrors `drawCellSelection`'s transform; ranges come from the canvas
+     /// `spellResults`, keyed by each cell paragraph's BlockID via `spellCheckableRef(region.ref)`.
+     func drawCellSpelling(in ctx: CGContext) {
+-        guard let box = box, let canvas = canvas, canvas.isSpellCheckingEnabled else { return }
++        guard let box = box, let canvas = canvas, canvas.isSpellCheckingEnabled, !canvas.isDictatingText else { return }
+         ctx.saveGState()
+         ctx.translateBy(x: -box.blockViewFrame.minX, y: -box.blockViewFrame.minY)
+         ctx.setLineCap(.round)
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Layout/BlockLayout.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Layout/BlockLayout.swift
+index ab901242f5e399c0d67bfa79410216e27705bcaf..1ac9e134fc5aa799dec08111a69f4eab4b640853 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Layout/BlockLayout.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Layout/BlockLayout.swift
+@@ -28,6 +28,29 @@ final class BlockLayout: BlockLayoutEngine {
+     private var memoRenderVersion: Int = -1
+     private var memoHeight: CGFloat = 0
+ 
++    private var dictationRanges: [NSRange] = []
++
++    /// Display attributes belong to this layout only. The draft keeps its original formatting.
++    func setDictationColors(_ runs: [(range: NSRange, color: UIColor)]) {
++        guard !dictationRanges.isEmpty || !runs.isEmpty else { return }
++        for previous in dictationRanges {
++            if let range = textRange(min(length, previous.location), min(length, NSMaxRange(previous))) {
++                layoutManager.removeRenderingAttribute(.foregroundColor, for: range)
++            }
++        }
++        dictationRanges.removeAll(keepingCapacity: true)
++        for run in runs {
++            if let range = textRange(run.range.location, NSMaxRange(run.range)) {
++                layoutManager.addRenderingAttribute(.foregroundColor, value: run.color, for: range)
++                dictationRanges.append(run.range)
++            }
++        }
++        for spoiler in spoilerRanges {
++            layoutManager.addRenderingAttribute(.foregroundColor, value: UIColor.clear, for: spoiler)
++        }
++        renderVersion &+= 1
++    }
++
+     /// The text range the inline-prediction ghost foreground was last applied to (nil = none). Tracked so
+     /// `setGhostForeground` removes only ITS OWN range instead of blanket-clearing every `.foregroundColor`
+     /// rendering attribute — which would wipe a coexisting spoiler hide (both use `.foregroundColor`).
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/RichTextEditorView.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/RichTextEditorView.swift
+index 0f831ca3317f4824663438bdb878cbd253eac076..6953330558577aa7fdf3b1980004b46c9aa37372 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/RichTextEditorView.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/RichTextEditorView.swift
+@@ -41,6 +41,50 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
+     private let scrollView = GripYieldingScrollView()
+     let canvas: DocumentCanvasView
+ 
++    /// Dictation supplies its own visual feedback while the keyboard composition stays editable.
++    public var isDictatingText: Bool {
++        get { canvas.isDictatingText }
++        set { canvas.isDictatingText = newValue }
++    }
++
++    /// Native paragraph geometry for a transient word overlay. Coordinates scroll with the canvas.
++    public func dictationWordLayout(_ range: NSRange) -> (host: UIView, paragraph: NSAttributedString, range: NSRange, width: CGFloat, bounds: CGRect)? {
++        guard let beginning = canvas.beginningOfDocument as? LegacyTextPosition,
++              let (region, local) = canvas.leafRegion(containingGlobal: beginning.offset + range.location),
++              local >= 0, range.length > 0, local + range.length <= region.length else { return nil }
++        let bounds = region.layout.selectionRects(start: local, end: local + range.length)
++            .reduce(CGRect.null) { $0.union($1) }
++        guard !bounds.isNull, !bounds.isEmpty else { return nil }
++        return (canvas, region.layout.attributedString, NSRange(location: local, length: range.length),
++                region.layout.containerWidth, bounds.offsetBy(dx: region.canvasOrigin.x, dy: region.canvasOrigin.y))
++    }
++
++    private let tintedDictationLayouts = NSHashTable<AnyObject>.weakObjects()
++
++    /// Receives the native dictation effect's color runs, relative to UITextInput.beginningOfDocument.
++    public func setDictationColors(_ runs: [(range: NSRange, color: UIColor)]) {
++        guard #available(iOS 16.0, *), let beginning = canvas.beginningOfDocument as? LegacyTextPosition else { return }
++        var previous = Set(tintedDictationLayouts.allObjects.map(ObjectIdentifier.init))
++        for region in canvas.leafRegions(intersecting: canvas.viewportRect(), alwaysInclude: [canvas.selFrom]) {
++            guard let layout = region.layout as? BlockLayout else { continue }
++            let leaf = NSRange(location: region.globalStart, length: region.length)
++            let local = runs.compactMap { run -> (NSRange, UIColor)? in
++                let global = NSRange(location: beginning.offset + run.range.location, length: run.range.length)
++                let intersection = NSIntersectionRange(leaf, global)
++                guard intersection.length > 0 else { return nil }
++                return (NSRange(location: intersection.location - leaf.location, length: intersection.length), run.color)
++            }
++            previous.remove(ObjectIdentifier(layout))
++            layout.setDictationColors(local)
++            if local.isEmpty { tintedDictationLayouts.remove(layout) } else { tintedDictationLayouts.add(layout) }
++        }
++        for case let layout as BlockLayout in tintedDictationLayouts.allObjects where previous.contains(ObjectIdentifier(layout)) {
++            layout.setDictationColors([])
++            tintedDictationLayouts.remove(layout)
++        }
++        canvas.syncBlockViews()
++    }
++
+     /// Floor for the content height returned by `update(...)`/`performLayout`. Defaults to 44pt (a document
+     /// editor wants a tappable minimum body). A compact host (e.g. the chat composer) sets it to 0 so the
+     /// measured height hugs the actual text and the host owns the minimum field height.
+@@ -248,6 +292,10 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
+         get { canvas.hostContextMenuItemsProvider }
+         set { canvas.hostContextMenuItemsProvider = newValue }
+     }
++    public var caretMenuAction: (() -> UIMenuElement?)? {
++        get { canvas.hostCaretMenuAction }
++        set { canvas.hostCaretMenuAction = newValue }
++    }
+ 
+     /// The editor's table row/column structural menu, handed to the host to present its own menu (a
+     /// ContextController) anchored to the tapped handle. Fired when the user taps an already-selected table
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEditorProtocol.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEditorProtocol.swift
+index 1f8b01ee472b353933b8a478fd96333fbbaa647d..be27c9448c208e1ad1228eab1a12c6b8c49a0c7a 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEditorProtocol.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEditorProtocol.swift
+@@ -116,6 +116,7 @@ public protocol RichTextEditor: UIView {
+     var onPasteMedia: (() -> Bool)? { get set }
+     var plainTextFragmentTransformer: ((String) -> Document?)? { get set }
+     var contextMenuItemsProvider: ((_ defaultElements: [UIMenuElement]) -> [UIMenuElement])? { get set }
++    var caretMenuAction: (() -> UIMenuElement?)? { get set }
+     var onRequestTableStructuralMenu: ((TableStructuralMenuRequest) -> Void)? { get set }
+     var onRequestMediaControl: ((MediaControlRequest) -> Void)? { get set }
+ 
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+DeferredConfiguration.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+DeferredConfiguration.swift
+index a2da79fc4dbe0e4596439de54aad19e026d91618..c8496045fdf2413d31d07c090be9c5074d86849c 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+DeferredConfiguration.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+DeferredConfiguration.swift
+@@ -47,6 +47,7 @@ public struct DeferredConfiguration {
+     public var onPasteMedia: (() -> Bool)?
+     public var plainTextFragmentTransformer: ((String) -> Document?)?
+     public var contextMenuItemsProvider: (([UIMenuElement]) -> [UIMenuElement])?
++    public var caretMenuAction: (() -> UIMenuElement?)?
+     public var onRequestTableStructuralMenu: ((TableStructuralMenuRequest) -> Void)?
+     public var onRequestMediaControl: ((MediaControlRequest) -> Void)?
+ 
+@@ -239,6 +240,10 @@ extension RichTextEngineEditorView {
+         get { deferredConfiguration.contextMenuItemsProvider }
+         set { deferredConfiguration.contextMenuItemsProvider = newValue }
+     }
++    public var caretMenuAction: (() -> UIMenuElement?)? {
++        get { deferredConfiguration.caretMenuAction }
++        set { deferredConfiguration.caretMenuAction = newValue }
++    }
+ 
+     // RE-DEFERRED TO: R7-tables. Tables still TRAP in the bridge.
+     public var onRequestTableStructuralMenu: ((TableStructuralMenuRequest) -> Void)? {
+diff --git a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+EditMenu.swift b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+EditMenu.swift
+index 1a8e685da21723c9133714b0755b78eb9a573443..95640242f3a2dc877552d526a658c5e33054e810 100644
+--- a/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+EditMenu.swift
++++ b/submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEngineEditor/RichTextEngineEditorView+EditMenu.swift
+@@ -23,6 +23,9 @@ extension RichTextEngineEditorView {
+     /// Paste survive. Gated on a non-collapsed selection: a bare caret is not a formatting target, and
+     /// the legacy canvas gates its custom items on exactly the same condition.
+     internal func editMenuElements(suggestedActions: [UIMenuElement]) -> [UIMenuElement] {
++        if !hasNonEmptySelection, let action = caretMenuAction?() {
++            return [action] + suggestedActions
++        }
+         guard hasNonEmptySelection, let provider = contextMenuItemsProvider else {
+             return suggestedActions
+         }
+diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+index ea9b3ab668867a02f2bade8296db21b88cdae45c..1410c0fee609d46e5e36e0f4ca28c9362807fbf7 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+@@ -5236,6 +5236,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+             // interface-state mutation (the panel SET path then lands it on the node). Media AND custom-emoji
+             // files ride the `ChatInputContent` converters — the emoji files are required so a custom emoji
+             // round-trips (the editor `Document` carries only fileIds; the file must be re-attached to render).
++            let continuingDictation = textInputPanelNode.takeDictationForExpandedEditor()
+             let (seedDocument, seedMedia, seedEmojiFiles) = await documentMediaAndEmojiAsync(engine: self.context.engine, fromChatInputContent: textInputPanelNode.inputTextState.content)
+             let isSecretChat = self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+             let editorScreen = RichTextAttachmentScreen(
+@@ -5334,6 +5335,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                     return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [])
+                 }
+             )
++            editorScreen.continuingDictation = continuingDictation
+             editorScreen.navigationPresentation = .modal
+             self.controller?.push(editorScreen)
+         }

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="340" viewBox="0 0 760 340" role="img" aria-labelledby="title"><title id="title">Opening and closing the dictation bar</title><rect width="760" height="340" fill="#17191d"/><g font-family="system-ui,sans-serif" fill="#ebedf2">
+<text x="34" y="38" font-size="22">Travel of the glass edge</text>
+<path d="M82 239.0H714 M82.0 79V239" stroke="#383b40" fill="none"/>
+<text x="69" y="243.0" text-anchor="end" font-size="12">0%</text>
+<text x="82.0" y="259" text-anchor="middle" font-size="12">0%</text>
+<path d="M82 199.0H714 M240.0 79V239" stroke="#383b40" fill="none"/>
+<text x="69" y="203.0" text-anchor="end" font-size="12">25%</text>
+<text x="240.0" y="259" text-anchor="middle" font-size="12">25%</text>
+<path d="M82 159.0H714 M398.0 79V239" stroke="#383b40" fill="none"/>
+<text x="69" y="163.0" text-anchor="end" font-size="12">50%</text>
+<text x="398.0" y="259" text-anchor="middle" font-size="12">50%</text>
+<path d="M82 119.0H714 M556.0 79V239" stroke="#383b40" fill="none"/>
+<text x="69" y="123.0" text-anchor="end" font-size="12">75%</text>
+<text x="556.0" y="259" text-anchor="middle" font-size="12">75%</text>
+<path d="M82 79.0H714 M714.0 79V239" stroke="#383b40" fill="none"/>
+<text x="69" y="83.0" text-anchor="end" font-size="12">100%</text>
+<text x="714.0" y="259" text-anchor="middle" font-size="12">100%</text>
+<path d="M82 239 C240.0 207.0 176.8 79 714 79" fill="none" stroke="#f8c083" stroke-width="3"/>
+<path d="M82 239 C271.6 226.2 271.6 79 714 79" fill="none" stroke="#79c9ff" stroke-width="3"/>
+<text x="82" y="67" font-size="13">Distance</text><text x="714" y="282" text-anchor="end" font-size="13">Elapsed time</text><path d="M82 310h30" stroke="#79c9ff" stroke-width="3"/><text x="122" y="315" font-size="15">Opening · 310 ms</text><path d="M344 310h30" stroke="#f8c083" stroke-width="3"/><text x="384" y="315" font-size="15">Closing · 240 ms</text></g></svg>
