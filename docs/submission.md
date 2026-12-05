@@ -12,29 +12,9 @@ The published instructions ask designers to send working, ready-to-integrate cod
 | December 4, 2026 | [Pinch to Zoom in the Media Panel](https://t.me/designers/301) · [repository](https://github.com/riveauxmia/telegram-pinch-to-zoom-media) | New iOS files in their upstream paths, an integration patch, a base commit and a guide to how the gesture works. |
 | December 3, 2026 | [Already Answered](https://t.me/designers/300) · [repository](https://github.com/patsoooo/Telegram-Already-Answered) | Explain the familiar problem before describing each interaction. |
 
-## Send to Telegram Designers
+## Final post
 
-Attach the [final video](../submission/dictation-for-telegram-ios.mp4), paste the [caption](../submission/caption.txt) and attach the [native source ZIP](../submission/dictation-for-telegram-ios-source.zip) as a document. The ZIP includes the integration patch, Swift sources and build instructions. Reviewers can open it directly.
-
-## Caption options
-
-```text
-Dictation for Telegram iOS
-
-Start typing, then hold the cursor and tap Dictate. Open the post editor and keep talking.
-```
-
-```text
-Dictate at the Cursor
-
-Place the cursor anywhere in your message and say what goes there.
-```
-
-```text
-Keep Talking
-
-Start a sentence in chat and finish it by voice in the post editor.
-```
+Attach the [approved video](../submission/dictation-for-telegram-ios.mp4) and paste the [Keep Talking caption](../submission/caption.txt). The caption credits the author and links to the public source repository. A [ZIP of the native implementation](../submission/dictation-for-telegram-ios-source.zip) is also available.
 
 ## Recording
 

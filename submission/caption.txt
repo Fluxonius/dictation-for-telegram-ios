@@ -1,3 +1,6 @@
-Dictation for Telegram iOS
+Keep Talking
 
-Start typing, then hold the cursor and tap Dictate. Open the post editor and keep talking.
+Start a message with the keyboard. Hold the cursor and choose Dictate to finish the thought aloud. If the message grows into a post, expand the editor and keep talking.
+
+By @fluxon
+https://github.com/Fluxonius/dictation-for-telegram-ios
