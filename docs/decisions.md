@@ -75,3 +75,9 @@ At 220 ms, the opening felt abrupt over the width of the editor. The current sna
 New words start 1.5 pt below the line and rise over 400 ms in both editors. In the first recording the temporary glyphs could finish about 2.7 pt below the committed text. We aligned them to the font baseline. Across three matched words in the next recording, the endpoint difference was below 0.05 pt. This is a measurement of those frames.
 
 The session now transfers in both directions. We tried starting from the chat menu and from the editor microphone on an iPhone 17 Pro simulator using test speech. In both paths, words continued after returning to chat. After an explicit Stop, reopening the editor kept the microphone idle. [Softened opening and return](media/dictation-post-soft-open.gif)
+
+## 12. Carry the waveform into the post editor
+
+The first frames of the expanded toolbar used to show a flat line while someone was already speaking. The session now keeps recent microphone levels during the transition. When the editor opens, it draws that history immediately and appends the next sound at the right edge. Starting a fresh dictation from the editor begins a new waveform.
+
+In the iPhone 17 Pro simulator recording, 26 of 49 visible strokes already showed a peak on the first measured frame after the handoff. The next frames show those strokes moving left as speech continues. [Waveform handoff study](media/dictation-wave-handoff.gif)

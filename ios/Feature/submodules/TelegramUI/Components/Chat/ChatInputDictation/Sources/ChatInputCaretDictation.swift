@@ -44,6 +44,29 @@ public final class ChatInputCaretDictation {
 
     public var textChanged: ((_ text: String, _ volatileLength: Int, _ location: Int) -> Void)?
     public var level: ((Float) -> Void)?
+
+    // Keep the visual envelope on the take while neither input owns it during navigation.
+    public static let waveformInterval: CFTimeInterval = 0.065
+    public private(set) var waveformSamples: [CGFloat] = []
+    public private(set) var lastWaveformSampleTime: CFTimeInterval = 0
+    private var levelSum: CGFloat = 0
+    private var levelCount = 0
+
+    private func receiveLevel(_ level: Float) {
+        self.levelSum += CGFloat(min(1, max(0, level)))
+        self.levelCount += 1
+        let now = CACurrentMediaTime()
+        if now - self.lastWaveformSampleTime >= Self.waveformInterval {
+            self.lastWaveformSampleTime = now
+            // At five points per stroke this covers even a full-width iPad toolbar.
+            if self.waveformSamples.count == 320 { self.waveformSamples.removeFirst() }
+            self.waveformSamples.append(self.levelSum / CGFloat(self.levelCount))
+            self.levelSum = 0
+            self.levelCount = 0
+        }
+        self.level?(level)
+    }
+
     public private(set) var downloadProgress: Double?
     public var downloadChanged: ((Double?) -> Void)?
     public var completed: ((ChatInputDictationSession.Failure?) -> Void)?
@@ -101,7 +124,7 @@ public final class ChatInputCaretDictation {
                     languages: ChatInputDictationDebugOverrides.languages(languages))
                 self.recorder = recorder
                 self.session = session
-                session.levelUpdated = { [weak self] in self?.level?($0) }
+                session.levelUpdated = { [weak self] in self?.receiveLevel($0) }
                 session.transcriptUpdated = { [weak self] result, _ in self?.receive(result) }
                 session.finished = { [weak self] result in
                     guard let self else { return }

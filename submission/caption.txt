@@ -1,0 +1,3 @@
+Dictation for Telegram iOS
+
+Start typing, then hold the cursor and tap Dictate. Open the post editor and keep talking.

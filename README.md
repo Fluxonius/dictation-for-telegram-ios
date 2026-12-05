@@ -1,10 +1,8 @@
-# Draft Dictation for Telegram iOS
+# Dictation for Telegram iOS
 
-Start a message with the keyboard. Hold at the cursor and choose **Dictate** to finish the thought aloud. If the message grows into a post, expand the editor and keep talking. The next words land in the same draft.
+Start typing, then hold the cursor and tap **Dictate**. Open the post editor and keep talking.
 
-[Watch the Lighthouse Walk demo · 20 seconds](media/lighthouse-native-demo.mp4) · [Watch the continuous simulator capture](media/lighthouse-native-screen.mp4)
-
-![The editor microphone opening into a listening bar and returning to the toolbar](docs/media/dictation-post-soft-open.gif)
+[Watch the demo · 23 seconds](submission/dictation-for-telegram-ios.mp4) · [Download the iOS source](submission/dictation-for-telegram-ios-source.zip) · [Copy the Telegram caption](submission/caption.txt)
 
 ## Try the interaction
 
@@ -19,11 +17,11 @@ In the chat, Stop occupies the emoji button’s slot while the microphone is lis
 | | |
 | --- | --- |
 | [Native iOS implementation](ios/README.md) | Swift feature files, integration patch, exact upstream revision and build instructions. |
-| [Design decisions](docs/decisions.md) | Eleven iterations, the alternatives we tried, observations from the simulator and questions still open. |
+| [Design decisions](docs/decisions.md) | Twelve iterations, the alternatives we tried, observations from the simulator and questions still open. |
 | [Browser prototype](prototype/README.md) | An earlier experiment in inserting speech at the cursor. Includes an English voice sample and local recognition. |
 | [Design archive](archive/README.md) | Early concepts, native references, motion studies and the parallel-editing variant. |
 | [Submission notes](docs/submission.md) | Channel requirements, example repositories and the English caption for the final recording. |
 
-This independent prototype extends the open-source Telegram iOS client. The walkthrough was recorded on an iPhone 17 Pro simulator in Dark Mode. It predates the latest toolbar and word-arrival refinements. The close-up above shows the newer transition.
+This independent prototype extends the open-source Telegram iOS client. The demo was recorded on an iPhone 17 Pro simulator in Dark Mode. After inserting a photo, the author taps below it and dictates a new paragraph. The session stops with the finished post ready to send.
 
 [Upstream Telegram iOS](https://github.com/TelegramMessenger/Telegram-iOS)

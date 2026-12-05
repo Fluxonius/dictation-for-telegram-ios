@@ -22,10 +22,8 @@ final class RichTextDictationBar: UIView {
     private var glow: ChatInputDictationGlowView?
     private var theme: PresentationTheme?
     private let stopButton = UIButton(type: .system)
-    private var samples = [CGFloat]()
-    private var levelSum: CGFloat = 0
-    private var levelCount = 0
-    private var lastSampleTime: CFTimeInterval = 0
+    private weak var take: ChatInputCaretDictation?
+    private var drawnSampleTime: CFTimeInterval = 0
     var stop: (() -> Void)?
 
     override init(frame: CGRect) {
@@ -108,10 +106,6 @@ final class RichTextDictationBar: UIView {
         CATransaction.commit()
         if changedTheme { self.updateWaveInk(theme: theme) }
         if resize || changedTheme { self.updateGlow() }
-        if resize {
-            let count = max(0, Int(chart.width / 5))
-            self.samples = Array(repeating: 0, count: max(0, count - self.samples.count)) + self.samples.suffix(count)
-        }
         if resize || changedTheme { self.drawWave(animated: false) }
     }
 
@@ -254,19 +248,27 @@ final class RichTextDictationBar: UIView {
         self.drawWave(animated: false)
     }
 
-    func setLevel(_ level: CGFloat) {
-        guard self.window != nil, !self.samples.isEmpty, !UIAccessibility.isReduceMotionEnabled else { return }
-        self.glow?.setLevel(level)
-        self.levelSum += min(1, max(0, level))
-        self.levelCount += 1
-        let now = CACurrentMediaTime()
-        guard now - self.lastSampleTime >= 0.065 else { return }
-        self.lastSampleTime = now
-        self.samples.removeFirst()
-        self.samples.append(self.levelSum / CGFloat(self.levelCount))
-        self.levelSum = 0
-        self.levelCount = 0
-        self.drawWave(animated: true)
+    func follow(_ take: ChatInputCaretDictation) {
+        self.take = take
+        self.waveform.removeAnimation(forKey: "level")
+        self.drawWave(animated: false)
+        take.level = { [weak self, weak take] level in
+            guard let self, let take, self.window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+            self.glow?.setLevel(CGFloat(level))
+            if self.drawnSampleTime != take.lastWaveformSampleTime {
+                self.drawWave(animated: true)
+            }
+        }
+    }
+
+    /// The slide already reveals this panel. The take started in the chat.
+    func showOngoingDictation() {
+        self.isListening = true
+        self.accessibilityElementsHidden = false
+        self.isUserInteractionEnabled = true
+        self.microphone.alpha = 0
+        self.stopButton.alpha = 1
+        self.glow?.setLevel(self.take?.waveformSamples.last ?? 0)
     }
 
     // Let the moving glass light show through the strokes, including at the brightest edge.
@@ -284,8 +286,12 @@ final class RichTextDictationBar: UIView {
 
     private func drawWave(animated: Bool) {
         let path = CGMutablePath()
-        for (index, level) in self.samples.enumerated() {
-            let x = self.waveform.bounds.maxX - CGFloat(self.samples.count - 1 - index) * 5 - 2
+        let count = max(0, Int(self.waveform.bounds.width / 5))
+        let samples = self.take?.waveformSamples.suffix(count) ?? []
+        self.drawnSampleTime = self.take?.lastWaveformSampleTime ?? 0
+        for distance in 0 ..< count {
+            let level = distance < samples.count ? samples[samples.endIndex - 1 - distance] : 0
+            let x = self.waveform.bounds.maxX - CGFloat(distance) * 5 - 2
             let halfHeight: CGFloat = UIAccessibility.isReduceMotionEnabled ? 0.75 : 0.5 + 10 * level * level
             let mid = self.waveform.bounds.midY
             path.move(to: CGPoint(x: x, y: mid - halfHeight))
@@ -300,7 +306,7 @@ final class RichTextDictationBar: UIView {
             let blend = CABasicAnimation(keyPath: "path")
             blend.fromValue = previous
             blend.toValue = path
-            blend.duration = 0.065
+            blend.duration = ChatInputCaretDictation.waveformInterval
             self.waveform.add(blend, forKey: "level")
         }
     }

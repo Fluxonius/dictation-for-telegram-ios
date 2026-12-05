@@ -1,10 +1,10 @@
 # Native implementation
 
-The package targets Telegram iOS 13.5 at commit `4334a025cfdfcbf10ed5d98d5f07914797e7c19f`. It includes four new Swift files in their upstream directory layout and a patch for the 23 existing Swift and Bazel files they integrate with. The packaged development snapshot is `e14fb8ff154082ee5524342bb30d06e9b9a51326`.
+The package targets Telegram iOS 13.5 at commit `4334a025cfdfcbf10ed5d98d5f07914797e7c19f`. It includes four new Swift files in their upstream directory layout and a patch for the 23 existing Swift and Bazel files they integrate with. The packaged development snapshot is `50053de4002493867179019b485c4a538b3f3493`.
 
 ## Apply to a clean checkout
 
-Start in the root of this concept repository. The commands below put the upstream checkout next to it.
+Start in the directory containing `ios/` after extracting the source ZIP or cloning the repository. The commands below put the upstream checkout next to it.
 
 ```sh
 concept_dir="$PWD"

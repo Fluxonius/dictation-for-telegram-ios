@@ -648,7 +648,7 @@ index 3ee1ff7dc2541049326ef0b41f9e863a38b4aa25..95f3274170263f5d2ee75fae50f506b5
          var menuSourceView: UIView {
              return self.backgroundView
 diff --git a/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift b/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
-index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04efbeb087 100644
+index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..5ba51978ca7c02fa83b30d6f31847b6508dd64c3 100644
 --- a/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
 +++ b/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
 @@ -22,6 +22,7 @@ import ContextUI
@@ -659,13 +659,16 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
  import ChatRichTextEditorComposer
  import ChatTextLinkEditUI
  import TextFormat
-@@ -292,6 +293,38 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+@@ -292,6 +293,41 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
          }
      }
      
 +    public var continuingDictation: ChatInputCaretDictation?
 +    public var onReturnDictationToChat: ((ChatInputCaretDictation) -> Void)?
 +    private var closingToChat = false
++    fileprivate var incomingDictation: ChatInputCaretDictation? {
++        return self.closingToChat ? nil : self.continuingDictation
++    }
 +
 +    public override func viewDidDisappear(_ animated: Bool) {
 +        super.viewDidDisappear(animated)
@@ -698,7 +701,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
      public var requestAttachmentMenuExpansion: () -> Void = {}
      public var updateNavigationStack: (@escaping ([AttachmentContainable]) -> ([AttachmentContainable], AttachmentMediaPickerContext?)) -> Void = { _ in }
      public var parentController: () -> ViewController? = { return nil }
-@@ -387,6 +420,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+@@ -387,6 +423,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
              guard let self, let syncContent = self.syncContent, let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
                  return true
              }
@@ -706,7 +709,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
              syncContent(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles)
              return true
          }
-@@ -400,6 +434,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+@@ -400,6 +437,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
          guard let syncContent = self.syncContent, let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
              return
          }
@@ -714,7 +717,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
          syncContent(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles)
      }
      
-@@ -407,6 +442,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+@@ -407,6 +445,7 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
          guard let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
              return
          }
@@ -722,7 +725,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
          if !componentView.requiresTextFallback && !componentView.isSendRichFormattingLocked {
              self.complete(withoutFormatting: false)
              return
-@@ -459,6 +495,14 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
+@@ -459,6 +498,14 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
              self.dismiss()
              return
          }
@@ -737,7 +740,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
          syncContent(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles)
          self.dismiss()
      }
-@@ -655,6 +699,8 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -655,6 +702,8 @@ final class RichTextAttachmentScreenComponent: Component {
          private var preuploadObservers: [EngineMedia.Id: Disposable] = [:]
  
          deinit {
@@ -746,7 +749,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
              for (_, disposable) in self.preuploadObservers {
                  disposable.dispose()
              }
-@@ -806,6 +852,127 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -806,6 +855,131 @@ final class RichTextAttachmentScreenComponent: Component {
          
          private let actionBar = ComponentView<Empty>()
          private let aiButton = ComponentView<Empty>()
@@ -760,7 +763,10 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
 +
 +        private var pendingDictation: ChatInputCaretDictation?
 +
++        private weak var transferredDictation: ChatInputCaretDictation?
++
 +        func queueContinuingDictation(_ take: ChatInputCaretDictation) {
++            self.transferredDictation = take
 +            self.pendingDictation = take
 +            self.resumeWhenVisible()
 +        }
@@ -809,7 +815,11 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
 +                self.editor.becomeFirstResponder()
 +            }
 +            guard let input = ChatInputCaretDictation.focusedInput(in: self.editor),
-+                  let dictation = take ?? ChatInputCaretDictation(input: input) else { take?.cancel(); return }
++                  let dictation = take ?? ChatInputCaretDictation(input: input) else {
++                take?.cancel()
++                if take != nil { self.componentState?.updated(transition: .immediate) }
++                return
++            }
 +            let languages = ChatInputDictationLanguages.dictationCandidates(
 +                remembered: nil, currentKeyboard: input.textInputMode?.primaryLanguage,
 +                keyboardIsUp: environment.inputHeight > 0,
@@ -830,9 +840,6 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
 +            dictation.textChanged = { [weak self] text, volatileLength, location in
 +                guard !UIAccessibility.isReduceMotionEnabled else { return }
 +                self?.dictationWords.setText(text, volatileLength: volatileLength, location: location)
-+            }
-+            dictation.level = { [weak self] level in
-+                self?.listeningControl?.setLevel(CGFloat(level))
 +            }
 +            dictation.downloadChanged = { [weak self] progress in
 +                self?.listeningControl?.displayDownload(progress)
@@ -874,7 +881,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
          private let sendButton = ComponentView<Empty>()
          private let sendButtonExtractedContainer = ContextExtractedContentContainingView()
  
-@@ -864,7 +1031,9 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -864,7 +1038,9 @@ final class RichTextAttachmentScreenComponent: Component {
              guard let component = self.component else {
                  return
              }
@@ -885,7 +892,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
                  guard let self else {
                      return
                  }
-@@ -959,6 +1128,7 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -959,6 +1135,7 @@ final class RichTextAttachmentScreenComponent: Component {
              // Reuse the shared chat link-editing UI (title/selected-text label/URL field + webpage preview),
              // reading the current selection + existing link from the editor's native API and applying the
              // result back through it — mirrors the chat composer's `openLinkEditing` rich-text branch.
@@ -893,7 +900,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
              let selectedText = self.editor.selectedText()
              let existingLink = self.editor.currentLink()
  
-@@ -1910,7 +2080,8 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -1910,7 +2087,8 @@ final class RichTextAttachmentScreenComponent: Component {
                      }
                  }
                  // Neither editor is a UITextView: the window learns of the end of editing from this (#219).
@@ -903,7 +910,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
                      NotificationCenter.default.post(name: windowTextInputDidEndEditingNotification, object: nil)
                  }
  
-@@ -1921,7 +2092,8 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -1921,7 +2099,8 @@ final class RichTextAttachmentScreenComponent: Component {
                  // onChange (user edits/caret moves) skips the guard and correctly schedules a re-layout.
                  editor.onChange = { [weak self] in
                      guard let self, !self.isUpdating else { return }
@@ -913,7 +920,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
                      self.reconcilePreupload()
                  }
                  // SYNCHRONOUS, and deliberately not `componentState.updated`, which schedules: a
-@@ -2245,6 +2417,8 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -2245,6 +2424,8 @@ final class RichTextAttachmentScreenComponent: Component {
                                          return
                                      }
  
@@ -922,7 +929,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
                                      // AI edit on the current selection: seed the edit screen with only the
                                      // selected sub-document (partial table/image coverage expanded to the whole
                                      // block, both directions) and replace that same range with the result. The
-@@ -2344,6 +2518,8 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -2344,6 +2525,8 @@ final class RichTextAttachmentScreenComponent: Component {
              }
              let aiButtonWidth = aiButtonSize.width > 0 ? aiButtonSize.width + actionBarSpacing : 0
  
@@ -931,7 +938,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
              var isSendEnabled = true
              let content = chatInputContent(fromDocument: self.currentDocument, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)
              if content.isEmptyWhitespaceTrimmed {
-@@ -2367,6 +2543,7 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -2367,6 +2550,7 @@ final class RichTextAttachmentScreenComponent: Component {
                          guard let self, let controller = self.environment?.controller() as? RichTextAttachmentScreen else {
                              return
                          }
@@ -939,7 +946,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
                          controller.displayLongPressSendMenu(sourceSendButton: self.sendButtonExtractedContainer)
                      } : nil
                  )),
-@@ -2384,7 +2561,7 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -2384,7 +2568,7 @@ final class RichTextAttachmentScreenComponent: Component {
                      actions: barActions
                  )),
                  environment: {},
@@ -948,7 +955,7 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
              )
              
              var bottomInset = max(environment.inputHeight, emojiPanelHeight, environment.safeInsets.bottom)
-@@ -2419,6 +2596,79 @@ final class RichTextAttachmentScreenComponent: Component {
+@@ -2419,6 +2603,89 @@ final class RichTextAttachmentScreenComponent: Component {
                  }
                  transition.setFrame(view: actionBarView, frame: actionBarFrame)
              }
@@ -981,7 +988,10 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
 +                }
 +                control.prepareTools(tools)
 +            }
-+            if let dictation = self.dictation {
++            // The editor can draw before UIKit will let it take keyboard focus.
++            let incoming = self.pendingDictation ?? (environment.controller() as? RichTextAttachmentScreen)?.incomingDictation
++            if let dictation = self.dictation ?? incoming {
++                let transferred = incoming != nil || self.transferredDictation === dictation
 +                let isStarting = self.listeningControl == nil
 +                let resuming = self.collapsingControl != nil
 +                let control = self.listeningControl ?? self.collapsingControl ?? RichTextDictationBar(frame: .zero)
@@ -1000,17 +1010,24 @@ index 406ef4c9fcedb1512537c7ccba0afd19ec1e5b99..18a33bedc51cd9bd363c1ba565266d04
 +                let micFrame = self.dictationButton.view.map { $0.frame.offsetBy(dx: -frame.minX, dy: -frame.minY) }
 +                    ?? CGRect(x: frame.width - frame.height, y: 0, width: frame.height, height: frame.height)
 +                control.update(size: frame.size, microphoneFrame: micFrame, theme: environment.theme, strings: environment.strings)
-+                if isStarting || resized { prepareToolSurfaces(in: control) }
++                if isStarting { control.follow(dictation) }
++                if !transferred && (isStarting || resized) { prepareToolSurfaces(in: control) }
 +                for view in toolViews {
 +                    view.isUserInteractionEnabled = false
 +                    view.accessibilityElementsHidden = true
 +                    if isStarting {
 +                        // Let the new native material pick up the backdrop before handing over the glass.
-+                        let fade: ComponentTransition = UIAccessibility.isReduceMotionEnabled ? .immediate : .easeInOut(duration: 0.09)
++                        let fade: ComponentTransition = transferred || UIAccessibility.isReduceMotionEnabled ? .immediate : .easeInOut(duration: 0.09)
 +                        fade.setAlpha(view: view, alpha: 0)
 +                    }
 +                }
-+                if isStarting { control.expandFromMicrophone(resuming: resuming) }
++                if isStarting {
++                    if transferred {
++                        control.showOngoingDictation()
++                    } else {
++                        control.expandFromMicrophone(resuming: resuming)
++                    }
++                }
 +            } else if let control = self.listeningControl {
 +                self.listeningControl = nil
 +                self.collapsingControl = control

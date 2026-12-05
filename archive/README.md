@@ -1,6 +1,6 @@
 # Design archive
 
-These are the original working materials. English captions below describe the earlier Russian-language boards. The native implementation and current motion study are linked from the main README.
+These are the original working materials. English captions below describe the earlier Russian-language boards. The main README links to the native implementation and the final demo.
 
 | Study | Question or observation |
 | --- | --- |
@@ -17,3 +17,7 @@ These are the original working materials. English captions below describe the ea
 ## Try the earlier parallel-input variant
 
 Use a separate clean checkout at the same upstream base specified in the [iOS guide](../ios/README.md). Apply [parallel-input.patch](parallel-input.patch) on its own with `git apply`. This preserves the iteration that allowed broader simultaneous editing before the focused toolbar experiment. The [decision log](../docs/decisions.md) records the observed behavior and its trade-offs.
+
+## Earlier recordings
+
+The [first framed walkthrough](../media/lighthouse-native-demo.mp4) and its [continuous simulator capture](../media/lighthouse-native-screen.mp4) show an earlier build. The [submission video](../submission/dictation-for-telegram-ios.mp4) shows the final waveform handoff and photo sequence.
